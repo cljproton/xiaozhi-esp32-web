@@ -19,6 +19,7 @@
                 "CONFIG_LWIP_TCP_WND_DEFAULT=16384",
                 "CONFIG_LWIP_TCP_SACK_OUT=y",
                 "CONFIG_LWIP_TCP_RECVMBOX_SIZE=16",
+                "CONFIG_LWIP_IPV6=n",
                 "CONFIG_LV_FONT_MONTSERRAT_48=y",
                 "CONFIG_LV_FONT_MONTSERRAT_32=y",
                 "CONFIG_LWIP_SNTP=y",

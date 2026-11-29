@@ -87,10 +87,15 @@ void WifiBoard::StartNetwork() {
                 OnNetworkEvent(NetworkEvent::Connecting, data);
                 break;
             case WifiEvent::Connected:
-                NetworkSettings::ApplyStaticIp();
+                // set_ip_info() 会再发一次 GOTIP 并回到这里，每次连接只应用一次静态 IP。
+                if (!static_ip_applied_) {
+                    NetworkSettings::ApplyStaticIp();
+                    static_ip_applied_ = true;
+                }
                 OnNetworkEvent(NetworkEvent::Connected, data);
                 break;
             case WifiEvent::Disconnected:
+                static_ip_applied_ = false;
                 OnNetworkEvent(NetworkEvent::Disconnected);
                 break;
             case WifiEvent::ConfigModeEnter:
