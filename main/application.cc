@@ -1986,6 +1986,9 @@ void Application::StopMusicPlayback() {
 
 bool Application::PlayEbook(const std::string& url, const std::string& username,
                             const std::string& password) {
+    // AI 说话期间的工具调用会落在 Speaking 状态，先打断并回到待机，
+    // 否则电子书与 assistant 的 TTS 会同时争抢输出
+    InterruptSpeakingForPlayback();
     uint32_t seq = BeginSourceSwitch();
     // 输出只有一个：先停掉音乐/电台，避免两路 PCM 争抢 codec
     if (GetMusicStatus().active) StopMusicPlayback();

@@ -65,6 +65,9 @@ esp_err_t HandleStatus(httpd_req_t* req) {
     cJSON_AddNumberToObject(root, "progress", st.progress);
     cJSON_AddNumberToObject(root, "consumed", static_cast<double>(st.consumed));
     cJSON_AddNumberToObject(root, "total", static_cast<double>(st.total));
+    cJSON_AddNumberToObject(root, "ring_empty_events", st.ring_empty_events);
+    cJSON_AddNumberToObject(root, "max_dry_ms", st.max_dry_ms);
+    cJSON_AddNumberToObject(root, "sentence_boundaries", st.sentence_boundaries);
     cJSON_AddBoolToObject(root, "error", st.error);
     std::vector<EbookPlayer::RecentBook> recent;
     EbookPlayer::GetRecentBooks(recent);

@@ -2,6 +2,9 @@
 #include <esp_heap_caps.h>
 #include <freertos/task.h>
 
+#include <algorithm>
+#include <cstring>
+
 AudioRing::AudioRing(size_t capacity) : cap_(capacity), head_(0), tail_(0) {
     buf_ = static_cast<uint8_t*>(heap_caps_malloc(cap_, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (buf_ == nullptr) {
@@ -24,10 +27,12 @@ size_t AudioRing::Write(const uint8_t* data, size_t len) {
         xSemaphoreTake(mutex_, portMAX_DELAY);
         size_t free_sp = cap_ - (tail_ - head_);
         if (free_sp > 0 || waited_ms >= 1000) {
-            size_t n = len < free_sp ? len : free_sp;
-            for (size_t i = 0; i < n; ++i) {
-                buf_[(tail_ + i) % cap_] = data[i];
-            }
+            size_t n = std::min(len, free_sp);
+            size_t pos = tail_ % cap_;
+            size_t first = std::min(n, cap_ - pos);
+            memcpy(buf_ + pos, data, first);
+            if (n > first)
+                memcpy(buf_, data + first, n - first);
             tail_ += n;
             xSemaphoreGive(mutex_);
             return n;
@@ -42,10 +47,12 @@ size_t AudioRing::Read(uint8_t* out, size_t max) {
     if (buf_ == nullptr || mutex_ == nullptr) return 0;
     xSemaphoreTake(mutex_, portMAX_DELAY);
     size_t avail = tail_ - head_;
-    size_t n = max < avail ? max : avail;
-    for (size_t i = 0; i < n; ++i) {
-        out[i] = buf_[(head_ + i) % cap_];
-    }
+    size_t n = std::min(max, avail);
+    size_t pos = head_ % cap_;
+    size_t first = std::min(n, cap_ - pos);
+    memcpy(out, buf_ + pos, first);
+    if (n > first)
+        memcpy(out + first, buf_, n - first);
     head_ += n;
     xSemaphoreGive(mutex_);
     return n;

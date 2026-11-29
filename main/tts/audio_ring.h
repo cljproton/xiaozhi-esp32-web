@@ -17,6 +17,8 @@ public:
     size_t Read(uint8_t* out, size_t max);          // returns bytes read
     size_t Available() const;
     size_t Free() const;
+    size_t Written() const { return tail_; }   // 累计写入字节
+    size_t ReadCount() const { return head_; }  // 累计读出字节
     void Reset();
 
 private:

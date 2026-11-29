@@ -26,6 +26,9 @@ public:
     // Read synthesized MP3 bytes (from ring buffer). Returns bytes read.
     size_t ReadAudio(uint8_t* out, size_t max) { return ring_.Read(out, max); }
     size_t AudioAvailable() const { return ring_.Available(); }
+    size_t Written() const { return ring_.Written(); }
+    size_t ReadCount() const { return ring_.ReadCount(); }
+    size_t BoundaryPosition() const { return boundary_pos_.load(); }  // 句子边界的写入偏移
     // True when all queued sentences have finished (turn.end received).
     bool Idle() const { return pending_ == 0; }
     int PendingCount() const { return pending_.load(); }
@@ -45,7 +48,8 @@ private:
     std::atomic<bool> connected_{false};
     std::atomic<int> pending_{0};
     std::atomic<int> done_count_{0};
-    bool id3_sent_ = false;
+    std::string last_request_id_;
+    std::atomic<size_t> boundary_pos_{0};
     std::string voice_;
     int speed_ = 0;
 };

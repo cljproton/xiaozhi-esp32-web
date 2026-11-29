@@ -72,6 +72,7 @@ struct Mp3Pipeline {
     uint8_t* out = nullptr;
     std::vector<int16_t> batch;
     uint32_t pcm_id = 0;
+    size_t boundary_applied_ = 0;
     int sample_rate = 24000;
     int channels = 1;
     bool have_info = false;
@@ -137,7 +138,8 @@ struct Mp3Pipeline {
 
     // 把一段 MP3 字节流解成 PCM；Edge 的 ring 读取和 HTTP 的回调都走这里。
     void Consume(uint8_t* mp3, size_t n) {
-        if (!IsCurrent()) return;
+        if (!IsCurrent())
+            return;
         size_t off = 0;
         while (off < n) {
             esp_audio_simple_dec_raw_t raw = {};
@@ -172,8 +174,20 @@ struct Mp3Pipeline {
     void Drain(EdgeSession& session) {
         uint8_t mp3[512];
         while (!(stopping != nullptr && stopping->load()) && session.AudioAvailable() > 0) {
+            // 读到句子边界时收尾当前批次并插 10ms 静音，盖住 MP3 流切换的爆音
+            size_t boundary = session.BoundaryPosition();
+            if (boundary != 0 && boundary != boundary_applied_ && session.ReadCount() >= boundary) {
+                boundary_applied_ = boundary;
+                Flush();
+                if (IsCurrent() && (stopping == nullptr || !stopping->load())) {
+                    std::vector<int16_t> silence(240, 0);
+                    Application::GetInstance().GetAudioService().PushPcmPlaybackTask(
+                        std::move(silence), sample_rate, channels, ++pcm_id, 0);
+                }
+            }
             size_t n = session.ReadAudio(mp3, sizeof(mp3));
-            if (n == 0) break;
+            if (n == 0)
+                break;
             Consume(mp3, n);
         }
     }
@@ -280,6 +294,8 @@ bool EbookPlayer::Play(const std::string& url, const std::string& username,
     username_ = username;
     password_ = password;
     progress_ = 0;
+    ring_empty_events_ = 0;
+    max_dry_ms_ = 0;
     ESP_LOGI(TAG, "Streaming '%s' from chunk %u (+%u)", book_.name.c_str(),
              (unsigned)raw, (unsigned)text);
     active_ = true;
@@ -359,6 +375,8 @@ bool EbookPlayer::Seek(int percent) {
     SaveProgress(book_url_, offset, 0, total);
     EdgeSession::GetInstance().Reset();
     progress_ = percent;
+    ring_empty_events_ = 0;
+    max_dry_ms_ = 0;
     ESP_LOGI(TAG, "Seek to %d%% (raw offset %u)", percent, (unsigned)offset);
     active_ = true;
     paused_ = false;
@@ -382,6 +400,9 @@ EbookPlayer::Status EbookPlayer::GetStatus() const {
     s.progress = progress_;
     s.consumed = stream_.ConsumedBytes();
     s.total = stream_.TotalBytes();
+    s.ring_empty_events = ring_empty_events_;
+    s.max_dry_ms = max_dry_ms_;
+    s.sentence_boundaries = EdgeSession::GetInstance().DoneCount();
     s.error = finish_error_;
     return s;
 }
@@ -532,9 +553,9 @@ void EbookPlayer::SynthTask(void* arg) {
     std::deque<std::pair<std::string, int>> inflight;
     int last_done = 0;
 
-    // Two requests in flight keep the connection busy: Edge closes connections
-    // that stay idle for ~35s, and the queued turn also hides server latency.
-    constexpr int kMaxPending = 2;
+    // Three requests in flight keep the connection busy and hide per-sentence
+    // latency; two still left audible gaps between sentences.
+    constexpr int kMaxPending = 3;
     bool eof = false;
     int sentences = 0;
     while (self->active_ && !self->stopping_) {
@@ -555,7 +576,10 @@ void EbookPlayer::SynthTask(void* arg) {
         }
 
         if (!session.IsConnected()) {
-            // Reconnect immediately; buffered audio keeps playing meanwhile.
+            // 已收到 turn.end 的句子音频还在 ring 里，重连时不能再说一遍
+            int completed = session.DoneCount() - last_done;
+            while (completed-- > 0 && !inflight.empty())
+                inflight.pop_front();
             ESP_LOGW(TAG, "reconnecting (%u in flight)", (unsigned)inflight.size());
             session.ResetCounters();
             session.Disconnect();
@@ -622,12 +646,25 @@ void EbookPlayer::PlayTask(void* arg) {
         return;
     }
     Mp3Pipeline pipe;
+    TickType_t dry_start = 0;
     if (pipe.Open(self->stopping_, self->session_id_)) {
         while (!self->stopping_) {
             // 两种方案的 ring 都排空：当前 provider 用的那个有数据，另一个为空。
             pipe.Drain(self->http_ring_);
             pipe.Drain(session);
             size_t avail = self->http_ring_.Available() + session.AudioAvailable();
+            if (avail == 0 && self->active_) {
+                if (dry_start == 0) {
+                    dry_start = xTaskGetTickCount();
+                    ++self->ring_empty_events_;
+                }
+            } else if (dry_start != 0) {
+                uint32_t ms = (xTaskGetTickCount() - dry_start) * portTICK_PERIOD_MS;
+                uint32_t prev = self->max_dry_ms_.load();
+                while (ms > prev && !self->max_dry_ms_.compare_exchange_weak(prev, ms)) {
+                }
+                dry_start = 0;
+            }
             if (self->feed_done_ && avail == 0) break;
             if (!self->active_ && avail == 0) break;
             vTaskDelay(pdMS_TO_TICKS(10));

@@ -4,6 +4,7 @@
 #include <esp_random.h>
 #include <esp_crt_bundle.h>
 #include <cstdio>
+#include <cstring>
 #include <algorithm>
 
 #define TAG "EdgeSession"
@@ -25,10 +26,18 @@ void XmlEscape(const std::string& in, std::string& out) {
     out.clear();
     for (char c : in) {
         switch (c) {
-            case '&': out += "&amp;"; break;
-            case '<': out += "&lt;"; break;
-            case '>': out += "&gt;"; break;
-            case '"': out += "&quot;"; break;
+            case '&':
+                out += "&amp;";
+                break;
+            case '<':
+                out += "&lt;";
+                break;
+            case '>':
+                out += "&gt;";
+                break;
+            case '"':
+                out += "&quot;";
+                break;
             case '\'': out += "&apos;"; break;
             case '\n': case '\r': case '\t': out.push_back(' '); break;
             default: out.push_back(c);
@@ -98,6 +107,22 @@ void EdgeSession::EventHandler(void* arg, esp_event_base_t, int32_t event, void*
                              static_cast<size_t>(ev->data_len));
             return;
         }
+        // 每句 X-RequestId 不同：写边界标记，播放侧据此插短静音，避免句间爆音
+        std::string rid;
+        const char* id_tag = "X-RequestId:";
+        for (int i = 0; i + 12 <= ev->data_len; ++i) {
+            if (ev->data_ptr[i] == 'X' && memcmp(ev->data_ptr + i, id_tag, 12) == 0) {
+                int j = i + 12;
+                while (j < ev->data_len && ev->data_ptr[j] != '\r')
+                    ++j;
+                rid.assign(ev->data_ptr + i + 12, static_cast<size_t>(j - i - 12));
+                break;
+            }
+        }
+        if (!rid.empty() && rid != self->last_request_id_) {
+            self->last_request_id_ = rid;
+            self->boundary_pos_.store(self->ring_.Written());
+        }
         const char* p = ev->data_ptr;
         int len = ev->data_len;
         static const char* kPath = "Path:audio\r\n";
@@ -163,7 +188,7 @@ bool EdgeSession::Connect(const std::string& voice, int speed) {
     cfg.uri = url;
     cfg.disable_auto_reconnect = true;
     cfg.buffer_size = 4096;
-    cfg.network_timeout_ms = 15000;  // TLS/TCP connect must fail fast; retries are cheap
+    cfg.network_timeout_ms = 8000;  // TLS/TCP connect must fail fast; retries are cheap
     cfg.crt_bundle_attach = esp_crt_bundle_attach;
     cfg.task_stack = 6144;
     cfg.user_agent =
@@ -248,7 +273,8 @@ void EdgeSession::Reset() {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     ring_.Reset();
     ResetCounters();
-    id3_sent_ = false;
+    last_request_id_.clear();
+    boundary_pos_.store(0);
 }
 
 // Keep buffered audio; only forget the requests the old connection owed us.
@@ -261,11 +287,6 @@ void EdgeSession::ResetCounters() {
 // Edge TTS emits MPEG2 frames; the simple decoder only detects MP3 when the
 // stream starts with an ID3 tag, so prefix one empty ID3v2 tag per session.
 void EdgeSession::WriteAudio(const uint8_t* data, size_t len) {
-    static const uint8_t kId3[10] = {'I', 'D', '3', 3, 0, 0, 0, 0, 0, 0};
-    if (!id3_sent_) {
-        ring_.Write(kId3, sizeof(kId3));
-        id3_sent_ = true;
-    }
     // AudioRing::Write 在满 1 秒后只写部分字节；漏写会截断 MP3 帧，
     // 表现为爆音。写不满就重试，并记下最终丢了多少。
     size_t off = 0;

@@ -35,6 +35,9 @@ public:
         int progress = 0;     // 0-100，供 AI 工具使用
         size_t consumed = 0;  // 已读字节，网页据此算小数百分比
         size_t total = 0;
+        uint32_t ring_empty_events = 0;  // 播放中 ring 被抽空的次数
+        uint32_t max_dry_ms = 0;         // 最长连续空窗
+        int sentence_boundaries = 0;     // turn.end 数量
         bool error = false;
     };
     Status GetStatus() const;
@@ -72,6 +75,8 @@ private:
     TextStream stream_;
     std::string book_url_;
     std::atomic<int> progress_{0};  // 已读百分比，合成任务写 / HTTP 任务读
+    std::atomic<uint32_t> ring_empty_events_{0};
+    std::atomic<uint32_t> max_dry_ms_{0};
     std::string username_;
     std::string password_;
     TaskHandle_t synth_task_ = nullptr;  // feeds text to TTS + reconnects
