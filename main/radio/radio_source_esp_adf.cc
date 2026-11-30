@@ -137,7 +137,10 @@ public:
         }
     }
 
-    bool Start(const std::string& url) override { return StartInternal(url, false); }
+    bool Start(const std::string& url) override {
+        http_trial_failed_ = false;  // 用户显式开台，重新尝试 HTTP 优先
+        return StartInternal(url, false);
+    }
     bool StartInternal(const std::string& url, bool quick_preroll) {
         ESP_LOGI(TAG, "Start: %s", url.c_str());
         // Stop() can arrive from the button task while the MCP task starts a
@@ -411,6 +414,9 @@ public:
                             // 意外停止（非用户发起）：先只重置解码器，没恢复再整机重建。
                             // 防止服务器 reset 竞争后停在 stopped 静默死亡。
                             if (!self->stop_requested_) {
+                                if (self->using_http_trial_) {
+                                    self->http_trial_failed_ = true;
+                                }
                                 std::string url;
                                 {
                                     std::lock_guard<std::mutex> lock(self->url_mutex_);
@@ -423,6 +429,9 @@ public:
                             break;
                         case ESP_ASP_STATE_ERROR:
                             self->SetState(RadioState::kError, "Error");
+                            if (self->using_http_trial_) {
+                                self->http_trial_failed_ = true;
+                            }
                             // 先试解码器级恢复，失败再由软恢复定时器升级为整机重建。
                             {
                                 std::string url;
@@ -459,24 +468,25 @@ public:
             return 0;
         }, this);
 
-        if (esp_audio_simple_player_run(player_, current_url_.c_str(), nullptr) != ESP_GMF_ERR_OK) {
-            ESP_LOGE(TAG, "player_run failed for URL: %s", current_url_.c_str());
-            
-            // If HTTPS failed, try HTTP fallback once
-            if (current_url_.rfind("https://", 0) == 0) {
-                std::string http_url = "http://" + current_url_.substr(8); // replace https:// with http://
-                ESP_LOGI(TAG, "HTTPS failed, trying HTTP fallback: %s", http_url.c_str());
-                current_url_ = http_url;
-                if (esp_audio_simple_player_run(player_, current_url_.c_str(), nullptr) == ESP_GMF_ERR_OK) {
-                    ESP_LOGI(TAG, "HTTP fallback succeeded");
-                    state_ = RadioState::kBuffering;
-                    station_manager_.RecordPlay(current_url_);
-                    return true;
-                }
-                ESP_LOGW(TAG, "HTTP fallback also failed");
-            }
-            
-            ESP_LOGE(TAG, "player_run failed");
+        // HTTPS 站点优先用 HTTP 播放，省掉 TLS 握手与加密开销；开不了再回退 HTTPS。
+        std::string play_url = current_url_;
+        bool http_first = false;
+        if (current_url_.rfind("https://", 0) == 0 && !http_trial_failed_) {
+            play_url = "http://" + current_url_.substr(8);
+            http_first = true;
+            ESP_LOGI(TAG, "Trying HTTP first: %s", play_url.c_str());
+        }
+        using_http_trial_ = http_first;
+        esp_gmf_err_t run_ret = esp_audio_simple_player_run(player_, play_url.c_str(), nullptr);
+        if (run_ret != ESP_GMF_ERR_OK && http_first) {
+            ESP_LOGW(TAG, "HTTP playback failed, falling back to HTTPS: %s", current_url_.c_str());
+            http_trial_failed_ = true;
+            using_http_trial_ = false;
+            play_url = current_url_;
+            run_ret = esp_audio_simple_player_run(player_, play_url.c_str(), nullptr);
+        }
+        if (run_ret != ESP_GMF_ERR_OK) {
+            ESP_LOGE(TAG, "player_run failed for URL: %s", play_url.c_str());
             esp_audio_simple_player_destroy(player_);
             player_ = nullptr;
             hls_io_ = nullptr;
@@ -847,7 +857,7 @@ private:
                 return;
             }
         }
-        Start(url);  // 无 player 可拆，直接重启（Start 自行加锁）
+        StartInternal(url, false);  // 无 player 可拆，直接重启（不重置 HTTP 试播结果）
         if (buffer_log_timer_ != nullptr) {
             esp_timer_stop(buffer_log_timer_);
             esp_timer_delete(buffer_log_timer_);
@@ -876,6 +886,8 @@ private:
     esp_timer_handle_t soft_recover_timer_ = nullptr;
     esp_timer_handle_t buffer_log_timer_ = nullptr;
     std::atomic<bool> is_hls_{false};
+    std::atomic<bool> http_trial_failed_{false};
+    std::atomic<bool> using_http_trial_{false};
     std::atomic<bool> paused_{false};
     std::atomic<bool> soft_recovery_{false};
     std::atomic<int64_t> last_pcm_us_{0};
