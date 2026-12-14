@@ -101,13 +101,7 @@ bool IsAuthorized(httpd_req_t* req) {
     if (req == nullptr) {
         return false;
     }
-    char value[256] = {0};
-    size_t len = sizeof(value) - 1;
-    if (httpd_req_get_cookie_val(req, kCookieName, value, &len) == ESP_OK && len > 1) {
-        // val_size 返回的是含结尾 null 的长度，实际值长度要减一
-        return DecodeCookieValue(std::string(value, len - 1)) == GetPassword();
-    }
-    // 兼容 curl / 脚本：Bearer 头直接携带密码
+    // 1. Check Authorization header (Bearer token) - for API calls
     char header[160] = {0};
     if (httpd_req_get_hdr_value_str(req, "Authorization", header, sizeof(header)) == ESP_OK) {
         std::string auth(header);
@@ -115,6 +109,42 @@ bool IsAuthorized(httpd_req_t* req) {
         if (auth.compare(0, prefix.size(), prefix) == 0) {
             return auth.substr(prefix.size()) == GetPassword();
         }
+    }
+    // 2. Check query parameter ?token= (for initial page load navigation)
+    char query_buf[256] = {0};
+    if (httpd_req_get_url_query_str(req, query_buf, sizeof(query_buf)) == ESP_OK) {
+        std::string query(query_buf);
+        if (!query.empty()) {
+            size_t token_pos = query.find("token=");
+            if (token_pos != std::string::npos) {
+                size_t start = token_pos + 6;
+                size_t end = query.find('&', start);
+                std::string token = query.substr(start, end == std::string::npos ? std::string::npos : end - start);
+                // URL decode
+                std::string decoded;
+                for (size_t i = 0; i < token.size(); ++i) {
+                    if (token[i] == '%' && i + 2 < token.size()) {
+                        int val = 0;
+                        sscanf(token.substr(i + 1, 2).c_str(), "%2x", &val);
+                        decoded.push_back(static_cast<char>(val));
+                        i += 2;
+                    } else if (token[i] == '+') {
+                        decoded.push_back(' ');
+                    } else {
+                        decoded.push_back(token[i]);
+                    }
+                }
+                if (!decoded.empty() && decoded == GetPassword()) {
+                    return true;
+                }
+            }
+        }
+    }
+    // 3. Fallback to Cookie (for browsers that support it on IP)
+    char value[256] = {0};
+    size_t len = sizeof(value) - 1;
+    if (httpd_req_get_cookie_val(req, kCookieName, value, &len) == ESP_OK && len > 1) {
+        return DecodeCookieValue(std::string(value, len - 1)) == GetPassword();
     }
     return false;
 }
@@ -124,7 +154,7 @@ void SetCookie(httpd_req_t* req, const std::string& password) {
     // 同一 httpd 任务串行处理请求，thread_local 缓冲足够安全。
     static thread_local std::string cookie;
     cookie = std::string(kCookieName) + "=" + EncodeCookieValue(password) +
-             "; Path=/; HttpOnly; SameSite=Strict; Max-Age=604800";
+             "; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800";
     httpd_resp_set_hdr(req, "Set-Cookie", cookie.c_str());
 }
 

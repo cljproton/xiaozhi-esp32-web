@@ -1,0 +1,8 @@
+# ESP-IDF Partition Table
+# Name,   Type, SubType, Offset,  Size, Flags
+# NVS 扩容到 48K：radio 模块把 30 个默认电台以 JSON 存 NVS，16K 不够用，
+# phy_init 后移，去掉 otadata，单 factory app，assets 8M 不变。
+nvs,      data, nvs,     0x9000,    0xc000,
+phy_init, data, phy,     0x15000,   0x1000,
+factory,  app,  factory, 0x20000,   0x7e0000,
+assets,   data, spiffs,  0x800000,  8M

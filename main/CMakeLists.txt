@@ -50,6 +50,10 @@ set(SOURCES "audio/audio_codec.cc"
             "handlers/music_api_handler.cc"
             "handlers/system_api_handler.cc"
             "handlers/ebook_api_handler.cc"
+            "handlers/finance_api_handler.cc"
+            
+            "finance/mcp_client.cc"
+            "finance/mcp_manager.cc"
             "web_ui/book_page.cc"
             "weather/weather_service.cc"
             "tts/tts_client.cc"
@@ -1242,12 +1246,20 @@ if(CONFIG_USE_RADIO)
     list(APPEND RADIO_EMBED_TXTFILES "radio/radio_index.html")
 endif()
 
+# Finance (MCP-based financial data)
+list(APPEND SOURCES
+    "finance/mcp_client.cc"
+    "finance/mcp_manager.cc"
+)
+list(APPEND INCLUDE_DIRS "finance")
+list(APPEND FINANCE_EMBED_TXTFILES "finance/finance_index.html")
+
 if(IDF_TARGET STREQUAL "esp32s3")
     list(APPEND MAIN_PRIV_REQUIRES_EXTRA esp_driver_usb_serial_jtag)
 endif()
 idf_component_register(SRCS ${SOURCES}
                     EMBED_FILES ${LANG_SOUNDS} ${COMMON_SOUNDS}
-                    EMBED_TXTFILES ${RADIO_EMBED_TXTFILES}
+                    EMBED_TXTFILES ${RADIO_EMBED_TXTFILES} ${FINANCE_EMBED_TXTFILES}
                     INCLUDE_DIRS ${INCLUDE_DIRS}
                     WHOLE_ARCHIVE
                     PRIV_REQUIRES
@@ -1276,6 +1288,7 @@ idf_component_register(SRCS ${SOURCES}
                         xiaozhi-fonts
                         espressif__esp_audio_simple_player
                         espressif__media_lib_sal
+                        cjson
                         ${MAIN_PRIV_REQUIRES_EXTRA}
                     )
 

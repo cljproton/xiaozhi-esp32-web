@@ -8,6 +8,8 @@ class Settings {
 public:
     Settings(const std::string& ns, bool read_write = false);
     ~Settings();
+    
+    nvs_handle_t GetHandle() const { return nvs_handle_; }
 
     std::string GetString(const std::string& key, const std::string& default_value = "");
     void SetString(const std::string& key, const std::string& value);

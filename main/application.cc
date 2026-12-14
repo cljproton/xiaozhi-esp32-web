@@ -5,6 +5,7 @@
 #include "board.h"
 #include "cjson_utils.h"
 #include "display.h"
+#include "finance/mcp_manager.h"
 #include "mcp_server.h"
 #include "mqtt_protocol.h"
 #include "playback_scheduler.h"
@@ -245,6 +246,13 @@ void Application::Initialize() {
     // quietly: the only sign on this device was an alert at boot and a sad face, which is
     // easy to see and hard to connect to a tool list.
     mcp_server.LogToolInventory();
+
+    // 初始化金融数据 MCP 管理器
+    finance_mcp_manager_ = std::make_unique<finance::McpManager>(mcp_server);
+    // 从 NVS 读取 API Key 并初始化
+    Settings finance_settings("finance", false);
+    std::string api_key = finance_settings.GetString("api_key", "");
+    finance_mcp_manager_->Initialize(api_key);
 
     // 初始化 PlaybackScheduler
     playback_scheduler_->Initialize(*this);

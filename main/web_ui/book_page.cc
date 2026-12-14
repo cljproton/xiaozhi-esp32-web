@@ -48,7 +48,7 @@ button:disabled{opacity:.4}
 </head>
 <body>
 <div class="app">
-  <div class="top-nav"><a href="/" data-i18n="nav_home">🏠 首页</a><a href="/music" data-i18n="nav_music">🎵 音乐</a><a href="/radio" data-i18n="nav_radio">📻 电台</a><a href="/config" data-i18n="nav_config">⚙️ 配置</a></div>
+  <div class="top-nav"><a href="/" data-i18n="nav_home">🏠 首页</a><a href="/music" data-i18n="nav_music">🎵 音乐</a><a href="/radio" data-i18n="nav_radio">📻 电台</a><a href="/finance" data-i18n="nav_finance">📈 金融</a><a href="/config" data-i18n="nav_config">⚙️ 配置</a></div>
   <h1 data-i18n="title">📖 电子书</h1>
 
   <div class="card hidden" id="recent-card">
@@ -101,11 +101,23 @@ button:disabled{opacity:.4}
 
 <script>
 const $=id=>document.getElementById(id);
+
+// Handle token from URL query parameter (for initial login redirect)
+(function(){
+  const urlParams = new URLSearchParams(window.location.search);
+  const urlToken = urlParams.get('token');
+  if (urlToken) {
+    localStorage.setItem('auth_token', urlToken);
+    const newUrl = window.location.pathname + window.location.hash;
+    history.replaceState(null, '', newUrl);
+  }
+})();
+
 async function api(path,opt={}){const r=await fetch(path,{...opt,headers:{'Content-Type':'application/json'}});if(r.status===401)location.replace('/login?next=/book');return r.json().catch(()=>({}))}
 const esc=s=>String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const setMsg=(id,text,kind)=>{const el=$(id);el.textContent=text;el.className='msg'+(kind?' '+kind:'')};
 const LANG_KEY='lang';let lang=localStorage.getItem(LANG_KEY)==='en'?'en':'zh';
-const I18N={zh:{title:'📖 电子书',doc_title:'电子书 - 小智',user_ph:'用户名',pass_ph:'密码',test_text:'你好，这是语音测试',books_unit:' 本',recent_title:'最近播放',continue_reading:'继续',last_played:'上次播放',nav_home:'🏠 首页',nav_music:'🎵 音乐',nav_radio:'📻 电台',nav_config:'⚙️ 配置',books_title:'WebDAV 书目',book_url:'WebDAV 目录 URL',book_hint:'仅支持 TXT（UTF-8 / GBK）。',save_source:'保存书源',prev_page:'上一页',next_page:'下一页',tts_title:'TTS 设置',tts_provider:'方案',tts_voice:'音色',tts_speed:'语速（%）',tts_url:'HTTP TTS URL',api_key:'API Key（可选）',save_tts:'保存 TTS 设置',test_voice:'测试语音',try_voice:'试听效果',prev_chap:'上一章',next_chap:'下一章',play:'播放',pause:'暂停',resume:'继续',stop:'停止',replay:'重播',volume:'音量',loading:'加载中…',started:'已开始播放',failed:'加载失败',found:'找到 {n} 本书',no_books:'未找到 TXT',saving:'保存中…',source_saved:'书源已保存',saved:'已保存',synth:'合成中…',trying:'试听中…',test_failed:'测试失败',playing:'播放中',not_playing:'未播放',read_failed:'书源读取失败',read:'已读'},en:{title:'📖 Books',doc_title:'Books - XiaoZhi',user_ph:'Username',pass_ph:'Password',test_text:'Hello, this is a voice test',books_unit:' books',recent_title:'Recently read',continue_reading:'Resume',last_played:'Last played',nav_home:'🏠 Home',nav_music:'🎵 Music',nav_radio:'📻 Radio',nav_config:'⚙️ Settings',books_title:'WebDAV books',book_url:'WebDAV directory URL',book_hint:'TXT only (UTF-8 / GBK).',save_source:'Save source',prev_page:'Prev',next_page:'Next',tts_title:'TTS settings',tts_provider:'Provider',tts_voice:'Voice',tts_speed:'Speed (%)',tts_url:'HTTP TTS URL',api_key:'API key (optional)',save_tts:'Save TTS settings',test_voice:'Test voice',try_voice:'Preview',prev_chap:'Prev',next_chap:'Next',play:'Play',pause:'Pause',resume:'Resume',stop:'Stop',replay:'Replay',volume:'Volume',loading:'Loading…',started:'Playback started',failed:'Load failed',found:'{n} books found',no_books:'No TXT files found',saving:'Saving…',source_saved:'Source saved',saved:'Saved',synth:'Synthesizing…',trying:'Playing preview…',test_failed:'Test failed',playing:'Playing',not_playing:'Not playing',read_failed:'Source read failed',read:'Read'}};
+const I18N={zh:{title:'📖 电子书',doc_title:'电子书 - 小智',user_ph:'用户名',pass_ph:'密码',test_text:'你好，这是语音测试',books_unit:' 本',recent_title:'最近播放',continue_reading:'继续',last_played:'上次播放',nav_home:'🏠 首页',nav_music:'🎵 音乐',nav_radio:'📻 电台',nav_finance:'📈 金融',nav_config:'⚙️ 配置',books_title:'WebDAV 书目',book_url:'WebDAV 目录 URL',book_hint:'仅支持 TXT（UTF-8 / GBK）。',save_source:'保存书源',prev_page:'上一页',next_page:'下一页',tts_title:'TTS 设置',tts_provider:'方案',tts_voice:'音色',tts_speed:'语速（%）',tts_url:'HTTP TTS URL',api_key:'API Key（可选）',save_tts:'保存 TTS 设置',test_voice:'测试语音',try_voice:'试听效果',prev_chap:'上一章',next_chap:'下一章',play:'播放',pause:'暂停',resume:'继续',stop:'停止',replay:'重播',volume:'音量',loading:'加载中…',started:'已开始播放',failed:'加载失败',found:'找到 {n} 本书',no_books:'未找到 TXT',saving:'保存中…',source_saved:'书源已保存',saved:'已保存',synth:'合成中…',trying:'试听中…',test_failed:'测试失败',playing:'播放中',not_playing:'未播放',read_failed:'书源读取失败',read:'已读'},en:{title:'📖 Books',doc_title:'Books - XiaoZhi',user_ph:'Username',pass_ph:'Password',test_text:'Hello, this is a voice test',books_unit:' books',recent_title:'Recently read',continue_reading:'Resume',last_played:'Last played',nav_home:'🏠 Home',nav_music:'🎵 Music',nav_radio:'📻 Radio',nav_finance:'📈 Finance',nav_config:'⚙️ Settings',books_title:'WebDAV books',book_url:'WebDAV directory URL',book_hint:'TXT only (UTF-8 / GBK).',save_source:'Save source',prev_page:'Prev',next_page:'Next',tts_title:'TTS settings',tts_provider:'Provider',tts_voice:'Voice',tts_speed:'Speed (%)',tts_url:'HTTP TTS URL',api_key:'API key (optional)',save_tts:'Save TTS settings',test_voice:'Test voice',try_voice:'Preview',prev_chap:'Prev',next_chap:'Next',play:'Play',pause:'Pause',resume:'Resume',stop:'Stop',replay:'Replay',volume:'Volume',loading:'Loading…',started:'Playback started',failed:'Load failed',found:'{n} books found',no_books:'No TXT files found',saving:'Saving…',source_saved:'Source saved',saved:'Saved',synth:'Synthesizing…',trying:'Playing preview…',test_failed:'Test failed',playing:'Playing',not_playing:'Not playing',read_failed:'Source read failed',read:'Read'}};
 const tr=k=>I18N[lang][k]||I18N.zh[k]||k;
 function applyLang(){document.documentElement.lang=lang;document.title=tr('doc_title');document.querySelectorAll('[data-i18n]').forEach(el=>{el.textContent=tr(el.getAttribute('data-i18n'))});document.querySelectorAll('[data-i18n-ph]').forEach(el=>{el.placeholder=tr(el.getAttribute('data-i18n-ph'))});$('tts-test-text').value=tr('test_text');loadStatus()}
 window.addEventListener('storage',e=>{if(e.key===LANG_KEY){lang=e.newValue==='en'?'en':'zh';applyLang()}});

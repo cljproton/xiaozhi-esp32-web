@@ -38,8 +38,12 @@ button{width:100%;background:var(--acc);color:#fff;border:0;border-radius:8px;pa
   <h1 id="t-title">小智设备管理</h1>
   <p id="t-hint-text">请输入网页端登录密码。</p>
   <div class="hint" id="default-hint" style="display:none"></div>
-  <input id="password" type="password" placeholder="密码" autocomplete="current-password">
-  <button id="submit" type="button">登录</button>
+  <form id="login-form">
+    <input type="hidden" name="act" value="login">
+    <input type="hidden" name="next" value="">
+    <input id="password" name="password" type="password" placeholder="密码" autocomplete="current-password" required>
+    <button id="submit" type="button">登录</button>
+  </form>
   <button id="lang" class="lang-btn" type="button">中</button>
   <div id="msg"></div>
 </div>
@@ -53,25 +57,50 @@ function applyLang(){document.documentElement.lang=lang;document.title=T('title'
 $('lang').addEventListener('click',()=>{lang=lang==='zh'?'en':'zh';localStorage.setItem(LANG_KEY,lang);applyLang()});
 window.addEventListener('storage',e=>{if(e.key===LANG_KEY){lang=e.newValue==='en'?'en':'zh';applyLang()}});
 applyLang();
-function nextPath(){
-  const n = new URLSearchParams(location.search).get('next') || '/';
-  return n.startsWith('/') && !n.startsWith('//') ? n : '/';
-}
+
+// Inject 'next' parameter into hidden input
+(function(){
+  const next = new URLSearchParams(location.search).get('next') || '/';
+  const nextInput = document.querySelector('input[name="next"]');
+  if (next && next.startsWith('/') && !next.startsWith('//')) {
+    if (nextInput) nextInput.value = next;
+  }
+})();
+
 fetch('/api/auth').then(r=>r.json()).then(d=>{
   if(d.is_default) $('default-hint').style.display='block';
 }).catch(()=>{});
-async function doLogin(){
-  $('msg').textContent='';
-  try{
-    const r = await fetch('/api/auth',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({action:'login',password:$('password').value})});
-    const d = await r.json().catch(()=>({}));
-    if(r.ok && d.status==='ok'){ location.replace(nextPath()); return; }
-    $('msg').textContent = d.error || T('failed');
-  }catch(e){ $('msg').textContent=T('network'); }
-}
-$('submit').addEventListener('click',doLogin);
-$('password').addEventListener('keydown',e=>{if(e.key==='Enter')doLogin();});
+$('password').addEventListener('keydown',e=>{if(e.key==='Enter')document.getElementById('submit').click();});
+
+// Login form submission
+document.getElementById('submit').addEventListener('click', async () => {
+  const password = document.getElementById('password').value;
+  const next = document.querySelector('input[name="next"]').value || '/';
+  if (!password) {
+    $('msg').textContent = '请输入密码';
+    return;
+  }
+  try {
+    const resp = await fetch('/api/auth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'act=login&password=' + encodeURIComponent(document.getElementById('password').value)
+    });
+    const data = await resp.json();
+    if (data.status === 'ok') {
+      const password = document.getElementById('password').value;
+      const next = document.querySelector('input[name="next"]').value || '/';
+      localStorage.setItem('auth_token', password);
+      // Navigate with token in URL for initial auth
+      const sep = next.includes('?') ? '&' : '?';
+      location.href = next + sep + 'token=' + encodeURIComponent(password);
+    } else {
+      $('msg').textContent = data.error || '登录失败';
+    }
+  } catch (e) {
+    $('msg').textContent = '网络错误';
+  }
+});
 </script>
 </body>
 </html>)HTML";
@@ -121,39 +150,76 @@ esp_err_t HandleAuth(httpd_req_t* req) {
     if (req->method != HTTP_POST) {
         return SendError(req, "405 Method Not Allowed", "method not allowed");
     }
-    cJSON* root = cJSON_Parse(ReadBody(req).c_str());
-    if (root == nullptr) {
-        return SendError(req, "400 Bad Request", "invalid JSON");
-    }
-    cJSON* action_item = cJSON_GetObjectItem(root, "action");
-    std::string action = cJSON_IsString(action_item) ? action_item->valuestring : "login";
+    
+    // Parse request body based on Content-Type
+    std::string body = ReadBody(req);
+    std::string action = "login";
     std::string password;
-    cJSON* item = cJSON_GetObjectItem(root, "password");
-    if (cJSON_IsString(item) && item->valuestring != nullptr) password = item->valuestring;
+    cJSON* root = nullptr;
+    
+    char content_type[128] = {0};
+    if (httpd_req_get_hdr_value_str(req, "Content-Type", content_type, sizeof(content_type)) == ESP_OK) {
+        if (strstr(content_type, "application/json")) {
+            root = cJSON_Parse(body.c_str());
+            if (root) {
+                cJSON* action_item = cJSON_GetObjectItem(root, "action");
+                if (!action_item) action_item = cJSON_GetObjectItem(root, "act");
+                if (cJSON_IsString(action_item)) action = action_item->valuestring;
+                cJSON* item = cJSON_GetObjectItem(root, "password");
+                if (cJSON_IsString(item) && item->valuestring) password = item->valuestring;
+            }
+        } else if (strstr(content_type, "application/x-www-form-urlencoded")) {
+            // Parse form data: act=login&password=xxx
+            size_t pos = body.find("password=");
+            if (pos != std::string::npos) {
+                size_t end = body.find('&', pos + 9);
+                password = body.substr(pos + 9, end == std::string::npos ? std::string::npos : end - (pos + 9));
+            }
+            pos = body.find("act=");
+            if (pos != std::string::npos) {
+                size_t end = body.find('&', pos + 4);
+                action = body.substr(pos + 4, end == std::string::npos ? std::string::npos : end - (pos + 4));
+            }
+        }
+    } else {
+        // Default to JSON parsing for backward compatibility
+        root = cJSON_Parse(body.c_str());
+        if (root == nullptr) {
+            return SendError(req, "400 Bad Request", "invalid JSON");
+        }
+        cJSON* action_item = cJSON_GetObjectItem(root, "action");
+        if (!action_item) action_item = cJSON_GetObjectItem(root, "act");
+        if (cJSON_IsString(action_item)) action = action_item->valuestring;
+        cJSON* item = cJSON_GetObjectItem(root, "password");
+        if (cJSON_IsString(item) && item->valuestring != nullptr) password = item->valuestring;
+    }
 
     if (action == "login") {
         if (!web_auth::CheckPassword(password)) {
-            cJSON_Delete(root);
+            if (root) cJSON_Delete(root);
             return SendError(req, "401 Unauthorized", "invalid password");
         }
         web_auth::SetCookie(req, password);
-        cJSON_Delete(root);
+
+        // JSON API response (for fetch/XHR clients). The login page JS
+        // stores the token in localStorage and navigates to next?token=...
+        if (root) cJSON_Delete(root);
         cJSON* ok = cJSON_CreateObject();
         cJSON_AddStringToObject(ok, "status", "ok");
         return SendJson(req, ok);
     }
     if (action == "change") {
         if (!web_auth::IsAuthorized(req)) {
-            cJSON_Delete(root);
+            if (root) cJSON_Delete(root);
             return SendError(req, "401 Unauthorized", "unauthorized");
         }
         std::string old_password;
         std::string new_password;
-        item = cJSON_GetObjectItem(root, "old_password");
+        cJSON* item = cJSON_GetObjectItem(root, "old_password");
         if (cJSON_IsString(item) && item->valuestring != nullptr) old_password = item->valuestring;
         item = cJSON_GetObjectItem(root, "new_password");
         if (cJSON_IsString(item) && item->valuestring != nullptr) new_password = item->valuestring;
-        cJSON_Delete(root);
+        if (root) cJSON_Delete(root);
         if (!web_auth::ChangePassword(old_password, new_password)) {
             return SendError(req, "400 Bad Request", "invalid old password or new password");
         }
@@ -162,7 +228,7 @@ esp_err_t HandleAuth(httpd_req_t* req) {
         cJSON_AddStringToObject(ok, "status", "ok");
         return SendJson(req, ok);
     }
-    cJSON_Delete(root);
+    if (root) cJSON_Delete(root);
     return SendError(req, "400 Bad Request", "unknown action");
 }
 

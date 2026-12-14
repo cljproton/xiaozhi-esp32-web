@@ -25,6 +25,7 @@
 // Forward declaration
 class PlaybackScheduler;
 namespace radio { class RadioSource; }
+namespace finance { class McpManager; }
 
 // Main event bits
 #define MAIN_EVENT_SCHEDULE             (1 << 0)
@@ -103,6 +104,8 @@ public:
 
     DeviceState GetDeviceState() const { return state_machine_.GetState(); }
     bool IsVoiceDetected() const { return audio_service_.IsVoiceDetected(); }
+
+    finance::McpManager* GetFinanceMcpManager() { return finance_mcp_manager_.get(); }
 
     /**
      * Request state transition
@@ -356,6 +359,8 @@ private:
     std::unique_ptr<Ota> ota_;
 
     std::function<void(const std::string&)> mcp_broadcast_callback_;
+
+    std::unique_ptr<finance::McpManager> finance_mcp_manager_;
 
     bool has_server_time_ = false;
     bool startup_completed_ = false;
