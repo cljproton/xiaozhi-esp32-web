@@ -16,10 +16,6 @@ struct McpServerEntry {
     std::string url;          // MCP endpoint URL
     bool enabled = false;     // 是否启用
     std::vector<std::string> allowed_tools;  // 允许的工具名（空=全部）
-    // Longbridge auth code flow
-    bool use_longbridge_auth = false;
-    std::string longbridge_auth_code;  // 临时存储，认证后清除
-    std::string bearer_token;  // 认证后的 Bearer token
 };
 
 // MCP 管理器：管理多个 MCP 连接，代理工具注册到本地 McpServer
@@ -27,7 +23,6 @@ class McpManager {
 public:
     using StatusCallback = std::function<void(const std::string& server_id, bool connected, const std::string& error)>;
     using ToolsChangedCallback = std::function<void()>;
-    using AuthCallback = std::function<void(const std::string& server_id, bool success, const std::string& error)>;
 
     explicit McpManager(McpServer& mcp_server);
     ~McpManager();
@@ -46,9 +41,6 @@ public:
 
     // 刷新所有连接
     void RefreshAll();
-
-    // 长桥授权码认证
-    void AuthenticateLongbridge(const std::string& server_id, const std::string& auth_code, AuthCallback callback);
 
     // 设置回调
     void SetStatusCallback(StatusCallback cb) { status_cb_ = std::move(cb); }

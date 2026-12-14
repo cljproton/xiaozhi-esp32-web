@@ -22,13 +22,12 @@ McpManager::~McpManager() {
 
 void McpManager::LoadDefaultConfigs() {
     server_configs_ = {
-        {"a-share", "A股行情", "https://fuyao.aicubes.cn/mcp/a-share", false, {}, false, "", ""},
-        {"a-share-index", "指数与板块", "https://fuyao.aicubes.cn/mcp/a-share-index", false, {}, false, "", ""},
-        {"meta", "标的元数据", "https://fuyao.aicubes.cn/mcp/meta", false, {}, false, "", ""},
-        {"fund", "公募基金", "https://fuyao.aicubes.cn/mcp/fund", false, {}, false, "", ""},
-        {"futures", "期货", "https://fuyao.aicubes.cn/mcp/futures", false, {}, false, "", ""},
-        {"options", "期权", "https://fuyao.aicubes.cn/mcp/options", false, {}, false, "", ""},
-        {"longbridge", "长桥(美港股)", "https://mcp.longbridge.cn", false, {"quote", "kline", "fundamental", "financial", "news"}, true, "", ""},
+        {"a-share", "A股行情", "https://fuyao.aicubes.cn/mcp/a-share", false, {}},
+        {"a-share-index", "指数与板块", "https://fuyao.aicubes.cn/mcp/a-share-index", false, {}},
+        {"meta", "标的元数据", "https://fuyao.aicubes.cn/mcp/meta", false, {}},
+        {"fund", "公募基金", "https://fuyao.aicubes.cn/mcp/fund", false, {}},
+        {"futures", "期货", "https://fuyao.aicubes.cn/mcp/futures", false, {}},
+        {"options", "期权", "https://fuyao.aicubes.cn/mcp/options", false, {}},
     };
     LoadFromNVS();
 }
@@ -56,15 +55,9 @@ void McpManager::LoadFromNVS() {
     for (auto& config : server_configs_) {
         // Read old keys if they exist, write to new keys
         std::string old_en = OldNvsKey(config.id, "enabled");
-        std::string old_lb = OldNvsKey(config.id, "use_lb_auth");
-        std::string old_ac = OldNvsKey(config.id, "lb_auth_code");
-        std::string old_bt = OldNvsKey(config.id, "lb_bearer_token");
         std::string old_tl = OldNvsKey(config.id, "tools");
         
         std::string new_en = NvsKey(config.id, "en");
-        std::string new_lb = NvsKey(config.id, "lb");
-        std::string new_ac = NvsKey(config.id, "ac");
-        std::string new_bt = NvsKey(config.id, "bt");
         std::string new_tl = NvsKey(config.id, "tl");
         
         // Check if old key exists and new key doesn't
@@ -80,20 +73,8 @@ void McpManager::LoadFromNVS() {
             bool val = settings.GetBool(old_en, config.enabled);
             settings_rw.SetBool(new_en, val);
             
-            // Migrate use_longbridge_auth
-            val = settings.GetBool(old_lb, config.use_longbridge_auth);
-            settings_rw.SetBool(new_lb, val);
-            
-            // Migrate lb_auth_code
-            std::string str_val = settings.GetString(old_ac, "");
-            settings_rw.SetString(new_ac, str_val);
-            
-            // Migrate lb_bearer_token
-            str_val = settings.GetString(old_bt, "");
-            settings_rw.SetString(new_bt, str_val);
-            
             // Migrate tools
-            str_val = settings.GetString(old_tl, "");
+            std::string str_val = settings.GetString(old_tl, "");
             settings_rw.SetString(new_tl, str_val);
             
             migrated = true;
@@ -105,9 +86,6 @@ void McpManager::LoadFromNVS() {
         // Clear old keys
         for (const auto& config : server_configs_) {
             settings_rw.EraseKey(OldNvsKey(config.id, "enabled"));
-            settings_rw.EraseKey(OldNvsKey(config.id, "use_lb_auth"));
-            settings_rw.EraseKey(OldNvsKey(config.id, "lb_auth_code"));
-            settings_rw.EraseKey(OldNvsKey(config.id, "lb_bearer_token"));
             settings_rw.EraseKey(OldNvsKey(config.id, "tools"));
         }
         ESP_LOGI(TAG, "NVS migration complete, old keys removed");
@@ -116,9 +94,6 @@ void McpManager::LoadFromNVS() {
     // Now load using new short keys
     for (auto& config : server_configs_) {
         config.enabled = settings.GetBool(NvsKey(config.id, "en"), config.enabled);
-        config.use_longbridge_auth = settings.GetBool(NvsKey(config.id, "lb"), config.use_longbridge_auth);
-        config.longbridge_auth_code = settings.GetString(NvsKey(config.id, "ac"), "");
-        config.bearer_token = settings.GetString(NvsKey(config.id, "bt"), "");
         
         std::string allowed = settings.GetString(NvsKey(config.id, "tl"), "");
         if (!allowed.empty()) {
@@ -141,9 +116,6 @@ void McpManager::SaveToNVS() {
     
     for (const auto& config : server_configs_) {
         settings.SetBool(NvsKey(config.id, "en"), config.enabled);
-        settings.SetBool(NvsKey(config.id, "lb"), config.use_longbridge_auth);
-        settings.SetString(NvsKey(config.id, "ac"), config.longbridge_auth_code);
-        settings.SetString(NvsKey(config.id, "bt"), config.bearer_token);
         
         std::string allowed;
         for (size_t i = 0; i < config.allowed_tools.size(); ++i) {
@@ -159,18 +131,7 @@ void McpManager::Initialize(const std::string& api_key) {
         api_key_ = api_key;
     }
     
-    // Check if we can connect: either have api_key, or have longbridge server enabled
-    bool can_connect = !api_key_.empty();
-    if (!can_connect) {
-        for (const auto& config : server_configs_) {
-            if (config.enabled && config.use_longbridge_auth) {
-                can_connect = true;
-                break;
-            }
-        }
-    }
-    
-    if (!can_connect) {
+    if (api_key_.empty()) {
         ESP_LOGW(TAG, "No API key configured, MCP clients will not connect");
         return;
     }
@@ -185,8 +146,7 @@ void McpManager::SetServerEnabled(const std::string& server_id, bool enabled) {
             config.enabled = enabled;
             
             if (enabled && !was_enabled) {
-                // For longbridge with OAuth, allow enabling without api_key
-                if (api_key_.empty() && !config.use_longbridge_auth) {
+                if (api_key_.empty()) {
                     ESP_LOGW(TAG, "Cannot enable %s: no API key", server_id.c_str());
                     config.enabled = false;
                     return;
@@ -220,103 +180,13 @@ void McpManager::SetAllowedTools(const std::string& server_id, const std::vector
     }
 }
 
-void McpManager::AuthenticateLongbridge(const std::string& server_id, const std::string& auth_code, AuthCallback callback) {
-    // Find the server config
-    McpServerEntry* config = nullptr;
-    for (auto& c : server_configs_) {
-        if (c.id == server_id) {
-            config = &c;
-            break;
-        }
-    }
-    
-    if (!config) {
-        callback(server_id, false, "Server not found");
-        return;
-    }
-    
-    if (!config->use_longbridge_auth) {
-        callback(server_id, false, "Not a Longbridge server");
-        return;
-    }
-    
-    // Find the client matching server_id
-    McpHttpClient* client = nullptr;
-    for (auto& c : clients_) {
-        if (c->GetServerId() == server_id && c->IsConnected()) {
-            client = c.get();
-            break;
-        }
-    }
-    
-    if (!client) {
-        callback(server_id, false, "Longbridge client not connected");
-        return;
-    }
-    
-    // Store the auth code temporarily
-    config->longbridge_auth_code = auth_code;
-    SaveToNVS();
-    
-    // Call authenticate using a helper lambda
-    auto auth_callback = [this, server_id, callback](const std::string& bearer_token, const std::string& error) {
-        if (!error.empty()) {
-            callback(server_id, false, error);
-            return;
-        }
-        
-        // Save bearer token
-        for (auto& config : server_configs_) {
-            if (config.id == server_id) {
-                config.bearer_token = bearer_token;
-                config.longbridge_auth_code.clear(); // Clear auth code after successful auth
-                break;
-            }
-        }
-        SaveToNVS();
-        
-        // Update the specific client with bearer token
-        for (auto& c : clients_) {
-            if (c->GetServerId() == server_id && c->IsConnected()) {
-                // Re-register tools with the new bearer token
-                for (const auto& config : server_configs_) {
-                    if (config.id == server_id && config.enabled) {
-                        RegisterProxyTools(c.get(), config);
-                        break;
-                    }
-                }
-                break;
-            }
-        }
-        
-        if (tools_changed_cb_) tools_changed_cb_();
-        
-        // Refresh all to recreate client with bearer token for main endpoint
-        RefreshAll();
-        
-        callback(server_id, true, "");
-    };
-    
-    client->AuthenticateWithCode(auth_code, auth_callback);
-}  // end AuthenticateLongbridge
-
 std::vector<McpServerEntry> McpManager::GetServerConfigs() const {
     return server_configs_;
 }
 
 void McpManager::RefreshAll() {
-    // Check if we have at least one server that can connect (has api_key or is longbridge with bearer_token)
-    bool can_connect = !api_key_.empty();
-    if (!can_connect) {
-        for (const auto& config : server_configs_) {
-            if (config.enabled && config.use_longbridge_auth && !config.bearer_token.empty()) {
-                can_connect = true;
-                break;
-            }
-        }
-    }
-    if (!can_connect) {
-        ESP_LOGW(TAG, "No API key or bearer token, skipping refresh");
+    if (api_key_.empty()) {
+        ESP_LOGW(TAG, "No API key configured, skipping refresh");
         return;
     }
     
@@ -328,39 +198,14 @@ void McpManager::RefreshAll() {
     for (const auto& config : server_configs_) {
         if (!config.enabled) continue;
         
-        // For longbridge with use_longbridge_auth, always create client (agent endpoint needs no auth)
-        // For other servers, require api_key or bearer_token
-        std::string client_api_key = api_key_;
-        if (config.use_longbridge_auth && !config.bearer_token.empty()) {
-            client_api_key = config.bearer_token;
-        } else if (config.bearer_token.empty()) {
-            client_api_key = api_key_;
-        }
-        
-        if (client_api_key.empty() && !config.use_longbridge_auth) {
-            ESP_LOGW(TAG, "[%s] Skipping: no API key", config.id.c_str());
-            continue;
-        }
-        
-        // For longbridge without bearer_token yet, use empty api_key (agent endpoint is public)
-        if (config.use_longbridge_auth && config.bearer_token.empty() && api_key_.empty()) {
-            client_api_key = "";
-        }
-        
         finance::McpServerConfig client_config;
         client_config.name = config.id;
         client_config.url = config.url;
-        client_config.api_key = client_api_key;
+        client_config.api_key = api_key_;
         client_config.enabled = true;
-        client_config.use_longbridge_auth = config.use_longbridge_auth;
         
         auto client = std::make_unique<McpHttpClient>(client_config);
         auto* client_ptr = client.get();
-        
-        // If we have a bearer token, set it on the client
-        if (!config.bearer_token.empty()) {
-            client->SetBearerToken(config.bearer_token);
-        }
         
         client->ListTools([this, config, client_ptr](const std::vector<McpToolDef>& tools, const std::string& error) {
             if (!error.empty()) {

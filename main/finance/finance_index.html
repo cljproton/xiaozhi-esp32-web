@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>金融数据</title>
 <style>
-:root{--bg:#0b0f1a;--card:#111827;--border:#1f2937;--text:#e5e7eb;--dim:#9ca3af;--acc:#67e8f9;--acc2:#22d3ee;--danger:#ef4444;--ok:#22c55e;--provider-fuyao:#67e8f9;--provider-longbridge:#f59e0b}
+:root{--bg:#0b0f1a;--card:#111827;--border:#1f2937;--text:#e5e7eb;--dim:#9ca3af;--acc:#67e8f9;--acc2:#22d3ee;--danger:#ef4444;--ok:#22c55e;--provider-fuyao:#67e8f9}
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:var(--bg);color:var(--text);line-height:1.6}
 .top-nav{display:flex;gap:10px;margin-bottom:16px;padding:0 16px}
 .top-nav a{color:var(--dim);text-decoration:none;font-size:14px}
@@ -21,8 +21,6 @@ input:focus,select:focus{outline:none;border-color:var(--acc)}
 .btn-primary:hover{background:var(--acc2)}
 .btn-danger{background:var(--danger);color:#fff}
 .btn-ghost{background:transparent;color:var(--acc);border:1px solid var(--acc)}
-.btn-warning{background:var(--provider-longbridge);color:#0b0f1a}
-.btn-warning:hover{background:#fbbf24}
 .row{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px}
 .col{flex:1;min-width:200px}
 .badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px}
@@ -46,12 +44,6 @@ input:checked+.slider:before{transform:translateX(20px)}
 .test-panel .result{margin-top:12px;padding:12px;background:#0b0f1a;border:1px solid var(--border);border-radius:8px;white-space:pre-wrap;font-family:monospace;font-size:12px;max-height:300px;overflow:auto}
 .provider-badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;margin-left:8px}
 .provider-fuyao{background:rgba(103,232,249,.15);color:var(--provider-fuyao)}
-.provider-longbridge{background:rgba(245,158,11,.15);color:var(--provider-longbridge)}
-.auth-status{display:flex;align-items:center;gap:12px;margin-bottom:12px;padding:12px;background:#0b0f1a;border:1px solid var(--border);border-radius:8px}
-.auth-status .status-dot{width:10px;height:10px;border-radius:50%;background:#555}
-.auth-status .status-dot.ok{background:var(--ok)}
-.auth-status .status-text{flex:1;font-size:13px}
-.auth-status .token-masked{font-family:monospace;color:var(--dim);font-size:12px}
 @media(max-width:600px){.col{min-width:100%}}
 </style>
 </head>
@@ -107,53 +99,6 @@ input:checked+.slider:before{transform:translateX(20px)}
       </div>
     </section>
 
-    <!-- 数据源 2：美港股（长桥 Longbridge MCP） -->
-    <section class="card" id="provider-longbridge">
-      <h3>
-        🇺🇸🇭🇰 美港股（长桥 Longbridge MCP）
-        <span class="provider-badge provider-longbridge">LONGBRIDGE</span>
-      </h3>
-      <p class="muted">在 <a href="https://open.longbridge.com/connect" target="_blank" style="color:var(--provider-longbridge)">长桥开放平台</a> 生成授权码，输入下方完成认证（无需自建服务器）。</p>
-
-      <!-- 认证状态 -->
-      <div class="auth-status" id="lb-auth-status">
-        <span class="status-dot" id="lb-status-dot"></span>
-        <span class="status-text" id="lb-status-text">未认证</span>
-        <span class="token-masked" id="lb-token-masked" style="display:none"></span>
-      </div>
-
-      <!-- 授权码输入 -->
-      <div class="row">
-        <div class="col">
-          <label class="label" for="lb-auth-code">授权码</label>
-          <input type="password" id="lb-auth-code" placeholder="粘贴长桥授权码" autocomplete="off">
-        </div>
-      </div>
-      <div style="margin-top:12px;display:flex;gap:8px">
-        <button class="btn btn-warning" id="btn-lb-authenticate">🔐 认证</button>
-        <button class="btn btn-ghost" id="btn-lb-clear-auth">🗑️ 清除认证</button>
-      </div>
-
-      <!-- 服务开关 -->
-      <div style="margin-top:20px" id="lb-service-wrap" style="display:none">
-        <h4>🔌 服务状态</h4>
-        <div class="tool-card" id="lb-service-card">
-          <h4>长桥(美港股) <span class="badge" id="lb-service-badge">禁用</span></h4>
-          <div class="desc">美股/港股实时行情、K线、财报、基本面、新闻</div>
-          <label class="switch" style="margin-top:10px">
-            <input type="checkbox" id="lb-service-toggle">
-            <span class="slider"></span>
-          </label>
-        </div>
-      </div>
-
-      <!-- 工具白名单与测试 -->
-      <div style="margin-top:20px" id="lb-tools-wrap" style="display:none">
-        <h4>🛠️ 工具权限与测试</h4>
-        <div id="lb-tools-config"></div>
-      </div>
-    </section>
-
     <!-- 缓存与诊断（共用） -->
     <section class="card">
       <h3>🧠 缓存与诊断</h3>
@@ -188,10 +133,7 @@ const I18N = {
     test_ok: '连接测试通过', test_fail: '连接测试失败',
     services: '数据服务', tools: '工具', cache: '缓存',
     diag_refreshed: '诊断信息已刷新',
-    fuyao_key_saved: '福耀 API Key 已保存', fuyao_key_cleared: '福耀 API Key 已清除',
-    lb_auth_ok: '长桥认证成功', lb_auth_fail: '长桥认证失败',
-    lb_cleared: '长桥认证已清除', lb_enabled: '长桥服务已启用', lb_disabled: '长桥服务已禁用',
-    authenticating: '正在认证...', lb_token_saved: 'Bearer Token 已保存'
+    fuyao_key_saved: '福耀 API Key 已保存', fuyao_key_cleared: '福耀 API Key 已清除'
   },
   en: {
     nav_home: '🏠 Home', nav_music: '🎵 Music', nav_radio: '📻 Radio',
@@ -203,10 +145,7 @@ const I18N = {
     test_ok: 'Connection test passed', test_fail: 'Connection test failed',
     services: 'Services', tools: 'Tools', cache: 'Cache',
     diag_refreshed: 'Diagnostics refreshed',
-    fuyao_key_saved: 'Futu API Key saved', fuyao_key_cleared: 'Futu API Key cleared',
-    lb_auth_ok: 'Longbridge authenticated', lb_auth_fail: 'Longbridge auth failed',
-    lb_cleared: 'Longbridge auth cleared', lb_enabled: 'Longbridge enabled', lb_disabled: 'Longbridge disabled',
-    authenticating: 'Authenticating...', lb_token_saved: 'Bearer Token saved'
+    fuyao_key_saved: 'Futu API Key saved', fuyao_key_cleared: 'Futu API Key cleared'
   }
 };
 
@@ -288,79 +227,6 @@ document.getElementById('btn-test-fuyao-key').onclick = async () => {
   btn.disabled = false; btn.textContent = '🔍 测试连接';
   if (res && res.code === 0) showToast(T('test_ok'));
   else showToast(T('test_fail') + ': ' + (res?.message || '未知错误'));
-};
-
-// 长桥认证状态
-async function loadLongbridgeAuthStatus() {
-  const res = await api('/api/finance/longbridge/status');
-  if (!res) return;
-  const lb = res.longbridge || {};
-  const dot = document.getElementById('lb-status-dot');
-  const text = document.getElementById('lb-status-text');
-  const masked = document.getElementById('lb-token-masked');
-  const wrap = document.getElementById('lb-service-wrap');
-  const toolsWrap = document.getElementById('lb-tools-wrap');
-  
-  if (lb.has_bearer_token) {
-    dot.classList.add('ok');
-    text.textContent = '已认证';
-    if (lb.bearer_token_masked) {
-      masked.textContent = 'Token: ' + lb.bearer_token_masked;
-      masked.style.display = 'inline';
-    }
-    wrap.style.display = 'block';
-    toolsWrap.style.display = 'block';
-    // 同步服务开关
-    const toggle = document.getElementById('lb-service-toggle');
-    const badge = document.getElementById('lb-service-badge');
-    toggle.checked = lb.enabled;
-    badge.textContent = lb.enabled ? T('enable') : T('disable');
-    badge.className = 'badge ' + (lb.enabled ? 'badge-on' : 'badge-off');
-    await renderLongbridgeToolsConfig(lb.enabled);
-  } else {
-    dot.classList.remove('ok');
-    text.textContent = '未认证';
-    masked.style.display = 'none';
-    wrap.style.display = 'none';
-    toolsWrap.style.display = 'none';
-  }
-}
-
-document.getElementById('btn-lb-authenticate').onclick = async () => {
-  const code = document.getElementById('lb-auth-code').value.trim();
-  if (!code) return showToast('请输入授权码');
-  const btn = document.getElementById('btn-lb-authenticate');
-  btn.disabled = true; btn.textContent = T('authenticating');
-  const res = await api('/api/finance/longbridge/auth', {method:'POST', body:JSON.stringify({server_id:'longbridge', auth_code: code})});
-  btn.disabled = false; btn.textContent = '🔐 认证';
-  if (res?.ok) {
-    showToast(T('lb_auth_ok'));
-    document.getElementById('lb-auth-code').value = '';
-    await loadLongbridgeAuthStatus();
-  } else {
-    showToast(T('lb_auth_fail') + ': ' + (res?.error || '未知错误'));
-  }
-};
-
-document.getElementById('btn-lb-clear-auth').onclick = async () => {
-  // 清除 bearer token（通过配置接口清空）
-  // 这里需要后端支持清除 bearer_token，暂时通过 NVS 或调用专用接口
-  // 简化：直接刷新页面状态
-  showToast('请在后端清除或重新认证');
-  // TODO: 添加清除 bearer token 的 API
-};
-
-// 长桥服务开关
-document.getElementById('lb-service-toggle').onchange = async (e) => {
-  const res = await api('/api/finance/config', {method:'POST', body:JSON.stringify({servers:[{id:'longbridge', enabled:e.target.checked}]})});
-  if (res?.ok) {
-    showToast(e.target.checked ? T('lb_enabled') : T('lb_disabled'));
-    await loadLongbridgeAuthStatus();
-  } else {
-    // 回滚
-    e.target.checked = !e.target.checked;
-    showToast('操作失败');
-  }
 };
 
 // 服务管理（福耀）
@@ -492,101 +358,6 @@ async function renderFuyouToolsConfig() {
   }
 }
 
-// 长桥工具配置
-async function renderLongbridgeToolsConfig(enabled) {
-  const res = await api('/api/finance/config');
-  if (!res) return;
-  const container = document.getElementById('lb-tools-config');
-  container.innerHTML = '';
-  
-  for (const s of res.servers) {
-    if (s.id !== 'longbridge') continue;
-    if (!enabled) {
-      container.innerHTML = '<p class="muted">启用长桥服务后可配置工具白名单</p>';
-      return;
-    }
-    const section = document.createElement('div');
-    section.style.marginBottom = '20px';
-    section.innerHTML = `
-      <h4 style="margin:0 0 12px;display:flex;align-items:center;gap:8px">
-        长桥(美港股) <span class="badge badge-on">${T('enable')}</span>
-      </h4>
-      <div class="row" style="margin-bottom:12px">
-        <div class="col">
-          <label class="label">${T('allowed_tools')} (逗号分隔，留空=全部)</label>
-          <input type="text" class="tools-input" data-sid="${s.id}" value="${s.allowed_tools.join(', ')}" placeholder="tool1, tool2, ...">
-        </div>
-      </div>
-      <div class="test-panel" style="display:none" data-test-panel="${s.id}">
-        <label>${T('tools')} 测试</label>
-        <select class="test-tool-select" style="width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;background:#0b0f1a;color:var(--text);margin-bottom:8px">
-          <option value="">-- 选择工具 --</option>
-        </select>
-        <label class="label" style="margin-top:8px">参数 (JSON)</label>
-        <textarea class="test-args" placeholder='{"symbol":"AAPL.US"}'></textarea>
-        <div style="margin-top:12px;display:flex;gap:8px">
-          <button class="btn btn-primary test-run-btn">▶️ 执行</button>
-        </div>
-        <div class="result" style="display:none"></div>
-      </div>
-      <button class="btn btn-ghost toggle-test-btn" data-sid="${s.id}" style="margin-top:8px">🔧 显示测试面板</button>
-    `;
-    container.appendChild(section);
-    
-    section.querySelector('.tools-input').onchange = async (e) => {
-      const tools = e.target.value.split(',').map(t=>t.trim()).filter(t=>t);
-      await api('/api/finance/config', {method:'POST', body:JSON.stringify({servers:[{id:s.id, allowed_tools:tools}]})});
-      showToast('工具白名单已更新');
-      await renderLongbridgeToolsConfig(true);
-    };
-    
-    section.querySelector('.toggle-test-btn').onclick = async (e) => {
-      const panel = section.querySelector('[data-test-panel]');
-      const isHidden = panel.style.display === 'none';
-      panel.style.display = isHidden ? 'block' : 'none';
-      e.target.textContent = isHidden ? '🔧 隐藏测试面板' : '🔧 显示测试面板';
-      if (isHidden) {
-        const toolsRes = await api('/api/finance/status');
-        if (toolsRes && toolsRes.servers) {
-          const srv = toolsRes.servers.find(x=>x.id===s.id);
-          if (srv && srv.tools) {
-            const select = panel.querySelector('.test-tool-select');
-            select.innerHTML = '<option value="">-- 选择工具 --</option>';
-            for (const t of srv.tools) {
-              select.innerHTML += `<option value="${t}">${t}</option>`;
-            }
-          }
-        }
-      }
-    };
-    
-    section.querySelector('.test-run-btn').onclick = async () => {
-      const panel = section.querySelector('[data-test-panel]');
-      const tool = panel.querySelector('.test-tool-select').value;
-      const argsText = panel.querySelector('.test-args').value;
-      const resultDiv = panel.querySelector('.result');
-      const btn = panel.querySelector('.test-run-btn');
-      
-      if (!tool) return showToast('请选择工具');
-      let args = {};
-      try { args = JSON.parse(argsText || '{}'); } catch { return showToast('参数 JSON 格式错误'); }
-      
-      btn.disabled = true; btn.textContent = '执行中...';
-      resultDiv.style.display = 'block';
-      resultDiv.textContent = '执行中...';
-      
-      const res = await api('/api/finance/test', {method:'POST', body:JSON.stringify({tool, arguments:args})});
-      btn.disabled = false; btn.textContent = '▶️ 执行';
-      
-      if (res) {
-        resultDiv.textContent = JSON.stringify(res, null, 2);
-      } else {
-        resultDiv.textContent = '请求失败';
-      }
-    };
-  }
-}
-
 // 缓存与诊断
 document.getElementById('btn-clear-cache').onclick = async () => {
   const res = await api('/api/finance/cache/clear', {method:'POST'});
@@ -621,7 +392,6 @@ async function init() {
   await loadFuyouKeyStatus();
   await renderFuyouServices();
   await renderFuyouToolsConfig();
-  await loadLongbridgeAuthStatus();
   
   document.getElementById('cache-ticker-ttl').onchange = () => showToast('缓存设置已修改（需后端支持）');
   document.getElementById('cache-snapshot-ttl').onchange = () => showToast('缓存设置已修改（需后端支持）');

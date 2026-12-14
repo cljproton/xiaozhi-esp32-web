@@ -270,100 +270,6 @@ static esp_err_t HandleStatus(httpd_req_t* req) {
     return SendJson(req, root);
 }
 
-// POST /api/finance/longbridge/auth - 长桥授权码认证
-static esp_err_t HandleLongbridgeAuth(httpd_req_t* req) {
-    if (!web_auth::IsAuthorized(req)) return SendError(req, "401 Unauthorized", "unauthorized");
-    
-    std::string body = ReadBody(req);
-    cJSON* root = cJSON_Parse(body.c_str());
-    if (!root) return SendError(req, "400 Bad Request", "invalid JSON");
-    
-    auto cleanup = [&root]() { cJSON_Delete(root); };
-    auto* mcp_manager = GetMcpManager();
-    if (!mcp_manager) {
-        cleanup();
-        return SendError(req, "500 Internal Server Error", "MCP manager not initialized");
-    }
-    
-    cJSON* server_item = cJSON_GetObjectItem(root, "server_id");
-    cJSON* code_item = cJSON_GetObjectItem(root, "auth_code");
-    
-    if (!cJSON_IsString(server_item) || !server_item->valuestring) {
-        cleanup();
-        return SendError(req, "400 Bad Request", "server_id required");
-    }
-    if (!cJSON_IsString(code_item) || !code_item->valuestring) {
-        cleanup();
-        return SendError(req, "400 Bad Request", "auth_code required");
-    }
-    
-    std::string server_id = server_item->valuestring;
-    std::string auth_code = code_item->valuestring;
-    
-    // 同步等待认证完成（简化版，实际应异步）
-    struct AuthResult { bool done = false; std::string error; };
-    auto result = std::make_shared<AuthResult>();
-    mcp_manager->AuthenticateLongbridge(server_id, auth_code, [result, server_id](const std::string& returned_server_id, bool success, const std::string& error) {
-        result->done = true;
-        if (!success) {
-            result->error = error;
-        }
-    });
-    
-    // 简单轮询等待（最多 10 秒）
-    int wait_count = 0;
-    while (!result->done && wait_count < 100) {
-        vTaskDelay(pdMS_TO_TICKS(100));
-        wait_count++;
-    }
-    
-    cleanup();
-    
-    if (!result->done) {
-        return SendError(req, "500 Internal Server Error", "Authentication timeout");
-    }
-    
-    if (!result->error.empty()) {
-        return SendError(req, "400 Bad Request", result->error.c_str());
-    }
-    
-    cJSON* result_json = cJSON_CreateObject();
-    cJSON_AddBoolToObject(result_json, "ok", true);
-    cJSON_AddStringToObject(result_json, "message", "Longbridge authentication successful");
-    return SendJson(req, result_json);
-}
-
-// GET /api/finance/longbridge/status - 长桥认证状态
-static esp_err_t HandleLongbridgeStatus(httpd_req_t* req) {
-    if (!web_auth::IsAuthorized(req)) return SendError(req, "401 Unauthorized", "unauthorized");
-    
-    auto* mcp_manager = GetMcpManager();
-    if (!mcp_manager) {
-        return SendError(req, "500 Internal Server Error", "MCP manager not initialized");
-    }
-    
-    cJSON* root = cJSON_CreateObject();
-    
-    for (const auto& config : mcp_manager->GetServerConfigs()) {
-        if (config.id == "longbridge" || config.use_longbridge_auth) {
-            cJSON* s = cJSON_CreateObject();
-            cJSON_AddStringToObject(s, "id", config.id.c_str());
-            cJSON_AddBoolToObject(s, "use_longbridge_auth", config.use_longbridge_auth);
-            cJSON_AddBoolToObject(s, "has_bearer_token", !config.bearer_token.empty());
-            cJSON_AddBoolToObject(s, "has_auth_code", !config.longbridge_auth_code.empty());
-            if (!config.bearer_token.empty()) {
-                // 只显示后 4 位
-                std::string masked = "****" + config.bearer_token.substr(config.bearer_token.length() > 4 ? config.bearer_token.length() - 4 : 0);
-                cJSON_AddStringToObject(s, "bearer_token_masked", masked.c_str());
-            }
-            cJSON_AddItemToObject(root, "longbridge", s);
-            break;
-        }
-    }
-    
-    return SendJson(req, root);
-}
-
 // 注册所有处理器
 static void RegisterHandlersInternal(HandlerRegistry& registry) {
     registry.Register({"/finance", HTTP_GET, HandleFinancePage, nullptr}, "Finance page");
@@ -372,10 +278,8 @@ static void RegisterHandlersInternal(HandlerRegistry& registry) {
     registry.Register({"/api/finance/test", HTTP_POST, HandleTest, nullptr}, "Finance test");
     registry.Register({"/api/finance/cache/clear", HTTP_POST, HandleCacheClear, nullptr}, "Finance cache clear");
     registry.Register({"/api/finance/status", HTTP_GET, HandleStatus, nullptr}, "Finance status");
-    registry.Register({"/api/finance/longbridge/auth", HTTP_POST, HandleLongbridgeAuth, nullptr}, "Finance longbridge auth");
-    registry.Register({"/api/finance/longbridge/status", HTTP_GET, HandleLongbridgeStatus, nullptr}, "Finance longbridge status");
     
-    ESP_LOGI("FinanceApiHandler", "Registered 8 finance API handlers");
+    ESP_LOGI("FinanceApiHandler", "Registered 7 finance API handlers");
 }
 
 }  // namespace finance_api

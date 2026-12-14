@@ -12,19 +12,7 @@ namespace finance {
 static const char* TAG = "FinanceMcpClient";
 
 McpHttpClient::McpHttpClient(const McpServerConfig& config) : config_(config) {
-    // Longbridge has two endpoints: /agent for auth, main URL for tools
-    if (config_.use_longbridge_auth) {
-        // Remove trailing slash
-        std::string base_url = config_.url;
-        while (!base_url.empty() && base_url.back() == '/') {
-            base_url.pop_back();
-        }
-        main_url_ = base_url;
-        agent_url_ = base_url + "/agent";
-    } else {
-        main_url_ = config_.url;
-        agent_url_ = "";
-    }
+    main_url_ = config_.url;
 }
 
 McpHttpClient::~McpHttpClient() = default;
@@ -33,7 +21,8 @@ void McpHttpClient::ListTools(ToolListCallback callback) {
     ESP_LOGI(TAG, "[%s] Listing tools from %s", config_.name.c_str(), main_url_.c_str());
     
     std::string params = R"({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}})";
-    DoRequest(main_url_, params, "Bearer " + bearer_token_, [this, callback](const std::string& resp, const std::string& err) {
+    std::string auth = config_.api_key.empty() ? "" : "Bearer " + config_.api_key;
+    DoRequest(main_url_, params, auth, [this, callback](const std::string& resp, const std::string& err) {
         if (!err.empty()) {
             connected_ = false;
             last_error_ = err;
@@ -57,41 +46,13 @@ void McpHttpClient::CallTool(const std::string& tool_name, const std::string& ar
     oss << R"({"jsonrpc":"2.0","id":)" << (esp_random() % 1000000) << R"(,"method":"tools/call","params":{"name":")" 
         << tool_name << R"(","arguments":)" << arguments_json << "}}";
     
-    DoRequest(main_url_, oss.str(), "Bearer " + bearer_token_, [callback](const std::string& resp, const std::string& err) {
+    std::string auth = config_.api_key.empty() ? "" : "Bearer " + config_.api_key;
+    DoRequest(main_url_, oss.str(), auth, [callback](const std::string& resp, const std::string& err) {
         if (!err.empty()) {
             callback("", err);
             return;
         }
         callback(resp, "");
-    });
-}
-
-void McpHttpClient::AuthenticateWithCode(const std::string& auth_code, AuthCallback callback) {
-    if (!config_.use_longbridge_auth || agent_url_.empty()) {
-        callback("", "Not a Longbridge auth-enabled client");
-        return;
-    }
-    
-    ESP_LOGI(TAG, "[%s] Authenticating with auth code", config_.name.c_str());
-    
-    // Call authenticate tool on /agent endpoint
-    std::ostringstream oss;
-    oss << R"({"jsonrpc":"2.0","id":)" << (esp_random() % 1000000) << R"(,"method":"tools/call","params":{"name":"authenticate","arguments":{"auth_code":")" 
-        << auth_code << R"("}}})";
-    
-    // Use the agent URL with no auth header (unauthorized connection allowed)
-    DoRequest(agent_url_, oss.str(), "", [this, callback](const std::string& resp, const std::string& err) {
-        if (!err.empty()) {
-            callback("", err);
-            return;
-        }
-        ParseAuthResponse(resp);
-        if (!bearer_token_.empty()) {
-            connected_ = true;
-            callback(bearer_token_, "");
-        } else {
-            callback("", "Failed to extract bearer token from auth response");
-        }
     });
 }
 
@@ -225,32 +186,6 @@ void McpHttpClient::ParseToolsList(const std::string& json) {
         
         if (!def.name.empty()) {
             tools_.push_back(std::move(def));
-        }
-    }
-    
-    cJSON_Delete(root);
-}
-
-void McpHttpClient::ParseAuthResponse(const std::string& json) {
-    cJSON* root = cJSON_Parse(json.c_str());
-    if (!root) {
-        ESP_LOGE(TAG, "[%s] Failed to parse auth response JSON", config_.name.c_str());
-        return;
-    }
-    
-    cJSON* result = cJSON_GetObjectItem(root, "result");
-    if (result) {
-        cJSON* content = cJSON_GetObjectItem(result, "content");
-        if (content && cJSON_IsArray(content)) {
-            cJSON* first = cJSON_GetArrayItem(content, 0);
-            if (first) {
-                cJSON* text = cJSON_GetObjectItem(first, "text");
-                if (text && cJSON_IsString(text)) {
-                    bearer_token_ = text->valuestring;
-                    ESP_LOGI(TAG, "[%s] Got bearer token: %s...", config_.name.c_str(), 
-                             bearer_token_.substr(0, std::min<size_t>(10, bearer_token_.size())).c_str());
-                }
-            }
         }
     }
     
