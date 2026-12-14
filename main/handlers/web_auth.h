@@ -18,6 +18,7 @@ bool IsAuthorized(httpd_req_t* req);
 std::string EncodeCookieValue(const std::string& password);
 std::string DecodeCookieValue(const std::string& value);
 void SetCookie(httpd_req_t* req, const std::string& password);
+void ClearCookie(httpd_req_t* req);
 void RedirectToLogin(httpd_req_t* req, const std::string& next);
 
 }  // namespace web_auth

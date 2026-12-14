@@ -205,6 +205,13 @@ esp_err_t HandleAuth(httpd_req_t* req) {
         if (cJSON_IsString(item) && item->valuestring != nullptr) password = item->valuestring;
     }
 
+    if (action == "logout") {
+        web_auth::ClearCookie(req);
+        if (root) cJSON_Delete(root);
+        cJSON* ok = cJSON_CreateObject();
+        cJSON_AddStringToObject(ok, "status", "ok");
+        return SendJson(req, ok);
+    }
     if (action == "login") {
         if (!web_auth::CheckPassword(password)) {
             if (root) cJSON_Delete(root);

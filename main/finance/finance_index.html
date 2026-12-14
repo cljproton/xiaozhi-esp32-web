@@ -58,6 +58,7 @@ input:checked+.slider:before{transform:translateX(20px)}
       <a href="/book" data-i18n="nav_book">📖 电子书</a>
       <a href="/finance" data-i18n="nav_finance" style="color:var(--acc)">📈 金融</a>
       <a href="/config" data-i18n="nav_config">⚙️ 配置</a>
+      <a href="#" id="nav-logout" data-i18n="nav_logout">🚪 退出</a>
     </nav>
   </header>
 
@@ -125,7 +126,7 @@ input:checked+.slider:before{transform:translateX(20px)}
 const I18N = {
   zh: {
     nav_home: '🏠 首页', nav_music: '🎵 音乐', nav_radio: '📻 电台',
-    nav_book: '📖 电子书', nav_finance: '📈 金融', nav_config: '⚙️ 配置',
+    nav_book: '📖 电子书', nav_finance: '📈 金融', nav_config: '⚙️ 配置', nav_logout: '🚪 退出',
     title: '金融数据', save: '保存', clear: '清除', test: '测试',
     enable: '启用', disable: '禁用', allowed_tools: '允许的工具',
     cache_cleared: '缓存已清除', status_refreshed: '状态已刷新',
@@ -137,7 +138,7 @@ const I18N = {
   },
   en: {
     nav_home: '🏠 Home', nav_music: '🎵 Music', nav_radio: '📻 Radio',
-    nav_book: '📖 Books', nav_finance: '📈 Finance', nav_config: '⚙️ Settings',
+    nav_book: '📖 Books', nav_finance: '📈 Finance', nav_config: '⚙️ Settings', nav_logout: '🚪 Logout',
     title: 'Finance Data', save: 'Save', clear: 'Clear', test: 'Test',
     enable: 'Enable', disable: 'Disable', allowed_tools: 'Allowed Tools',
     cache_cleared: 'Cache cleared', status_refreshed: 'Status refreshed',
@@ -389,6 +390,12 @@ async function init() {
   if (!token) { window.location.href = '/'; return; }
   
   applyI18N();
+  async function doLogout() {
+  await fetch('/api/auth', { method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'act=logout' });
+  localStorage.removeItem('auth_token');
+  location.href = '/';
+}
+document.getElementById('nav-logout').addEventListener('click', doLogout);
   await loadFuyouKeyStatus();
   await renderFuyouServices();
   await renderFuyouToolsConfig();

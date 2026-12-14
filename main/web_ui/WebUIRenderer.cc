@@ -127,7 +127,7 @@ p{color:var(--dim);font-size:14px;line-height:1.7;margin-bottom:18px}
 </head>
 <body>
 <div class="app">
-  <div class="top-nav"><a href="/music" data-i18n="navMusic">🎵 音乐</a><a href="/radio" data-i18n="navRadio">📻 电台</a><a href="/book" data-i18n="navBook">📖 电子书</a><a href="/finance" data-i18n="navFinance">📈 金融</a><a href="/config" data-i18n="navConfig">⚙️ 配置</a></div>
+  <div class="top-nav"><a href="/music" data-i18n="navMusic">🎵 音乐</a><a href="/radio" data-i18n="navRadio">📻 电台</a><a href="/book" data-i18n="navBook">📖 电子书</a><a href="/finance" data-i18n="navFinance">📈 金融</a><a href="/config" data-i18n="navConfig">⚙️ 配置</a><a href="#" id="nav-logout" data-i18n="navLogout">🚪 退出</a></div>
   <header><h1 id="welcome" data-i18n="welcome">欢迎使用小智</h1></header>
   <p id="intro" data-i18n="intro">这台设备现在既是一台 WebDAV 音乐播放器，也是一台网络电台，还能查询美港股实时行情。选择一个入口开始使用。</p>
   <div class="cards">
@@ -139,7 +139,7 @@ p{color:var(--dim);font-size:14px;line-height:1.7;margin-bottom:18px}
   </div>
 </div>
 <script>
-const I18N={zh:{docTitle:'小智首页',navMusic:'🎵 音乐',navRadio:'📻 电台',navBook:'📖 电子书',navFinance:'📈 金融',navConfig:'⚙️ 配置',welcome:'欢迎使用小智',intro:'这台设备现在既是一台 WebDAV 音乐播放器，也是一台网络电台，还能查询美港股实时行情。选择一个入口开始使用。',music:'音乐播放器',dmusic:'浏览 WebDAV 音源、播放曲目、管理播放模式',radio:'网络电台',dradio:'搜索、收藏和播放网络电台',book:'电子书朗读',dbook:'WebDAV 加载 TXT，在线 TTS 朗读',finance:'金融行情',dfinance:'美港股实时行情、财报、基本面数据',config:'设备配置',dconfig:'修改密码、睡眠模式、天气'},en:{docTitle:'XiaoZhi Home',navMusic:'🎵 Music',navRadio:'📻 Radio',navBook:'📖 Books',navFinance:'📈 Finance',navConfig:'⚙️ Settings',welcome:'Welcome to XiaoZhi',intro:'This device is both a WebDAV music player, an internet radio, and a finance data terminal. Pick an entry point to get started.',music:'Music Player',dmusic:'Browse WebDAV sources, play tracks and manage playback mode',radio:'Internet Radio',dradio:'Search, save and play radio stations',book:'E-book Reader',dbook:'WebDAV TXT books with online TTS narration',finance:'Finance Data',dfinance:'Real-time US/HK stock quotes, financials, fundamentals',config:'Settings',dconfig:'Password, sleep mode, weather'}};
+const I18N={zh:{docTitle:'小智首页',navMusic:'🎵 音乐',navRadio:'📻 电台',navBook:'📖 电子书',navFinance:'📈 金融',navConfig:'⚙️ 配置',navLogout:'🚪 退出',welcome:'欢迎使用小智',intro:'这台设备现在既是一台 WebDAV 音乐播放器，也是一台网络电台，还能查询美港股实时行情。选择一个入口开始使用。',music:'音乐播放器',dmusic:'浏览 WebDAV 音源、播放曲目、管理播放模式',radio:'网络电台',dradio:'搜索、收藏和播放网络电台',book:'电子书朗读',dbook:'WebDAV 加载 TXT，在线 TTS 朗读',finance:'金融行情',dfinance:'美港股实时行情、财报、基本面数据',config:'设备配置',dconfig:'修改密码、睡眠模式、天气'},en:{docTitle:'XiaoZhi Home',navMusic:'🎵 Music',navRadio:'📻 Radio',navBook:'📖 Books',navFinance:'📈 Finance',navConfig:'⚙️ Settings',navLogout:'🚪 Logout',welcome:'Welcome to XiaoZhi',intro:'This device is both a WebDAV music player, an internet radio, and a finance data terminal. Pick an entry point to get started.',music:'Music Player',dmusic:'Browse WebDAV sources, play tracks and manage playback mode',radio:'Internet Radio',dradio:'Search, save and play radio stations',book:'E-book Reader',dbook:'WebDAV TXT books with online TTS narration',finance:'Finance Data',dfinance:'Real-time US/HK stock quotes, financials, fundamentals',config:'Settings',dconfig:'Password, sleep mode, weather'}};
 let lang=localStorage.getItem('lang')==='en'?'en':(localStorage.getItem('lang')==='zh'?'zh':((navigator.language||'').toLowerCase().startsWith('zh')?'zh':'en'));
 
 // Handle token from URL query parameter (for initial login redirect)
@@ -297,6 +297,13 @@ function applyLang() {
 
 window.addEventListener('storage', (e) => { if (e.key === LANG_KEY) applyLang(); });
 applyLang();
+
+async function doLogout() {
+  await fetch('/api/auth', { method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'act=logout' });
+  localStorage.removeItem('auth_token');
+  location.href = '/';
+}
+$("nav-logout").addEventListener('click',doLogout);
 
 // Handle token from URL query parameter (for initial login redirect)
 (function(){
@@ -648,10 +655,7 @@ std::string WebUIRenderer::GenerateHomeHtml() const {
 esp_err_t WebUIRenderer::HomeHandler(httpd_req_t* req) {
     auto* self = static_cast<WebUIRenderer*>(req->user_ctx);
     if (!self) return ESP_FAIL;
-    if (!web_auth::IsAuthorized(req)) {
-        web_auth::RedirectToLogin(req, "/");
-        return ESP_OK;
-    }
+    // Home page is public (no auth required)
     std::string html = self->GenerateHomeHtml();
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     return httpd_resp_send(req, html.c_str(), html.size());

@@ -158,6 +158,13 @@ void SetCookie(httpd_req_t* req, const std::string& password) {
     httpd_resp_set_hdr(req, "Set-Cookie", cookie.c_str());
 }
 
+void ClearCookie(httpd_req_t* req) {
+    // 清除会话 Cookie：Max-Age=0 使 Cookie 立即失效。
+    static thread_local std::string cookie;
+    cookie = std::string(kCookieName) + "=; Path=/; Max-Age=0";
+    httpd_resp_set_hdr(req, "Set-Cookie", cookie.c_str());
+}
+
 void RedirectToLogin(httpd_req_t* req, const std::string& next) {
     std::string encoded;
     for (char c : next) {
