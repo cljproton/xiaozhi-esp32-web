@@ -67,6 +67,17 @@ applyLang();
   }
 })();
 
+// If already authenticated (localStorage), jump to next?token=...
+(function(){
+  const token = localStorage.getItem('auth_token');
+  if (token) {
+    const nextInput = document.querySelector('input[name="next"]');
+    const next = (nextInput && nextInput.value) || '/';
+    const sep = next.includes('?') ? '&' : '?';
+    location.href = next + sep + 'token=' + encodeURIComponent(token);
+  }
+})();
+
 fetch('/api/auth').then(r=>r.json()).then(d=>{
   if(d.is_default) $('default-hint').style.display='block';
 }).catch(()=>{});
