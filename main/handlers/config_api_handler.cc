@@ -97,16 +97,6 @@ button:disabled{opacity:0.4;cursor:default}
 const $=id=>document.getElementById(id);
 
 // Handle token from URL query parameter (for initial login redirect)
-(function(){
-  const urlParams = new URLSearchParams(window.location.search);
-  const urlToken = urlParams.get('token');
-  if (urlToken) {
-    localStorage.setItem('auth_token', urlToken);
-    const newUrl = window.location.pathname + window.location.hash;
-    history.replaceState(null, '', newUrl);
-  }
-})();
-
 const LANG_KEY='lang';
 let lang=localStorage.getItem(LANG_KEY)==='en'?'en':'zh';
 const I18N={
@@ -119,14 +109,15 @@ window.addEventListener('storage',e=>{if(e.key===LANG_KEY){lang=e.newValue==='en
 applyLang();
 
 async function doLogout() {
-  await fetch('/api/auth', { method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'act=logout' });
-  localStorage.removeItem('auth_token');
+  try {
+    await fetch('/api/auth', { method:'POST', credentials: 'include', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'act=logout' });
+  } catch(e) { console.log('logout fetch error', e); }
   location.href = '/';
 }
 document.getElementById('nav-logout').addEventListener('click', doLogout);
 
 async function api(path, opt={}) {
-  const r=await fetch(path,{...opt,headers:{'Content-Type':'application/json',...(opt.headers||{})}});
+  const r=await fetch(path,{...opt,credentials: 'include',headers:{'Content-Type':'application/json',...(opt.headers||{})}});
   if(r.status===401) location.replace('/login?next='+encodeURIComponent(location.pathname));
   return r.json().catch(()=>({}));
 }

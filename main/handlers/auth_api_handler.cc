@@ -67,15 +67,20 @@ applyLang();
   }
 })();
 
-// If already authenticated (localStorage), jump to next?token=...
+// If session cookie exists, redirect to next (cookie will be sent automatically)
 (function(){
-  const token = localStorage.getItem('auth_token');
-  if (token) {
-    const nextInput = document.querySelector('input[name="next"]');
-    const next = (nextInput && nextInput.value) || '/';
-    const sep = next.includes('?') ? '&' : '?';
-    location.href = next + sep + 'token=' + encodeURIComponent(token);
-  }
+  // Check if we have a session cookie by trying to access a protected endpoint
+  // This avoids the localStorage auth_token pattern entirely
+  fetch('/api/auth', { credentials: 'include' })
+    .then(r => r.json())
+    .then(d => {
+      if (d.authenticated) {
+        const nextInput = document.querySelector('input[name="next"]');
+        const next = (nextInput && nextInput.value) || '/';
+        location.href = next;
+      }
+    })
+    .catch(() => {});
 })();
 
 fetch('/api/auth').then(r=>r.json()).then(d=>{
@@ -94,17 +99,14 @@ document.getElementById('submit').addEventListener('click', async () => {
   try {
     const resp = await fetch('/api/auth', {
       method: 'POST',
+      credentials: 'include',  // Important: send cookies
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: 'act=login&password=' + encodeURIComponent(document.getElementById('password').value)
+      body: 'act=login&password=' + encodeURIComponent(password)
     });
     const data = await resp.json();
     if (data.status === 'ok') {
-      const password = document.getElementById('password').value;
-      const next = document.querySelector('input[name="next"]').value || '/';
-      localStorage.setItem('auth_token', password);
-      // Navigate with token in URL for initial auth
-      const sep = next.includes('?') ? '&' : '?';
-      location.href = next + sep + 'token=' + encodeURIComponent(password);
+      // Server sets HttpOnly cookie, just navigate to next
+      location.href = next;
     } else {
       $('msg').textContent = data.error || '登录失败';
     }
@@ -217,10 +219,9 @@ esp_err_t HandleAuth(httpd_req_t* req) {
             if (root) cJSON_Delete(root);
             return SendError(req, "401 Unauthorized", "invalid password");
         }
+        // Create server-side session and set HttpOnly cookie
         web_auth::SetCookie(req, password);
 
-        // JSON API response (for fetch/XHR clients). The login page JS
-        // stores the token in localStorage and navigates to next?token=...
         if (root) cJSON_Delete(root);
         cJSON* ok = cJSON_CreateObject();
         cJSON_AddStringToObject(ok, "status", "ok");
@@ -250,10 +251,21 @@ esp_err_t HandleAuth(httpd_req_t* req) {
     return SendError(req, "400 Bad Request", "unknown action");
 }
 
+esp_err_t HandleCsrfToken(httpd_req_t* req) {
+    // Return CSRF token for double-submit pattern
+    // The token is also set as a JS-readable cookie by SetCsrfCookie
+    cJSON* root = cJSON_CreateObject();
+    // Generate a new token for this session
+    std::string token = web_auth::GenerateCsrfToken();
+    cJSON_AddStringToObject(root, "csrf_token", token.c_str());
+    return SendJson(req, root);
+}
+
 }  // namespace
 
 void AuthApiHandler::RegisterHandlers(HandlerRegistry& registry) {
     registry.Register({"/login", HTTP_GET, HandleLoginPage, nullptr}, "Login page");
     registry.Register({"/api/auth", HTTP_GET, HandleAuth, nullptr}, "Auth status");
-    registry.Register({"/api/auth", HTTP_POST, HandleAuth, nullptr}, "Login / change password");
+    registry.Register({"/api/auth", HTTP_POST, HandleAuth, nullptr}, "Login / change password / logout");
+    registry.Register({"/api/auth/csrf", HTTP_GET, HandleCsrfToken, nullptr}, "CSRF token");
 }

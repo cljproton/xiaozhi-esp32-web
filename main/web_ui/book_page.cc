@@ -102,18 +102,7 @@ button:disabled{opacity:.4}
 <script>
 const $=id=>document.getElementById(id);
 
-// Handle token from URL query parameter (for initial login redirect)
-(function(){
-  const urlParams = new URLSearchParams(window.location.search);
-  const urlToken = urlParams.get('token');
-  if (urlToken) {
-    localStorage.setItem('auth_token', urlToken);
-    const newUrl = window.location.pathname + window.location.hash;
-    history.replaceState(null, '', newUrl);
-  }
-})();
-
-async function api(path,opt={}){const r=await fetch(path,{...opt,headers:{'Content-Type':'application/json'}});if(r.status===401)location.replace('/login?next=/book');return r.json().catch(()=>({}))}
+async function api(path,opt={}){const r=await fetch(path,{...opt,credentials:'include',headers:{'Content-Type':'application/json'}});if(r.status===401)location.replace('/login?next=/book');return r.json().catch(()=>({}))}
 const esc=s=>String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const setMsg=(id,text,kind)=>{const el=$(id);el.textContent=text;el.className='msg'+(kind?' '+kind:'')};
 const LANG_KEY='lang';let lang=localStorage.getItem(LANG_KEY)==='en'?'en':'zh';
@@ -146,8 +135,9 @@ const volEl=$('vol');volEl.addEventListener('input',()=>{$('volume-value').textC
 async function loadVolume(){const d=await api('/api/music/status');if(typeof d.volume==='number'&&document.activeElement!==volEl){volEl.value=d.volume;$('volume-value').textContent=d.volume+'%'}}
 setInterval(loadStatus,2000);setInterval(loadVolume,5000);applyLang();
 async function doLogout() {
-  await fetch('/api/auth', { method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'act=logout' });
-  localStorage.removeItem('auth_token');
+  try {
+    await fetch('/api/auth', { method:'POST', credentials: 'include', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'act=logout' });
+  } catch(e) { console.log('logout fetch error', e); }
   location.href = '/';
 }
 document.getElementById('nav-logout').addEventListener('click', doLogout);

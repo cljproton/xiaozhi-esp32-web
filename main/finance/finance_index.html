@@ -161,11 +161,8 @@ function applyI18N() {
 }
 
 async function api(path, options = {}) {
-  const headers = {'Content-Type': 'application/json'};
-  const token = localStorage.getItem('auth_token');
-  if (token) headers['Authorization'] = 'Bearer ' + token;
-  const res = await fetch(path, {...options, headers});
-  if (res.status === 401) { window.location.href = '/'; return null; }
+  const res = await fetch(path, {...options, credentials: 'include', headers: {'Content-Type': 'application/json'}});
+  if (res.status === 401) { window.location.href = '/login?next=' + encodeURIComponent(location.pathname); return null; }
   return res.json();
 }
 
@@ -376,26 +373,14 @@ document.getElementById('btn-refresh-status').onclick = async () => {
 
 // 初始化
 async function init() {
-  // Handle token from URL query parameter (for initial login redirect)
-  const urlParams = new URLSearchParams(window.location.search);
-  const urlToken = urlParams.get('token');
-  if (urlToken) {
-    localStorage.setItem('auth_token', urlToken);
-    // Clean URL without reloading
-    const newUrl = window.location.pathname + window.location.hash;
-    history.replaceState(null, '', newUrl);
-  }
-  
-  const token = localStorage.getItem('auth_token');
-  if (!token) { window.location.href = '/'; return; }
-  
   applyI18N();
   async function doLogout() {
-  await fetch('/api/auth', { method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'act=logout' });
-  localStorage.removeItem('auth_token');
-  location.href = '/';
-}
-document.getElementById('nav-logout').addEventListener('click', doLogout);
+    try {
+      await fetch('/api/auth', { method:'POST', credentials: 'include', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'act=logout' });
+    } catch(e) { console.log('logout fetch error', e); }
+    location.href = '/';
+  }
+  document.getElementById('nav-logout').addEventListener('click', doLogout);
   await loadFuyouKeyStatus();
   await renderFuyouServices();
   await renderFuyouToolsConfig();

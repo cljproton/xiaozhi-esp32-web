@@ -161,7 +161,7 @@ function applyLang(){
 
 /* ---------- device API ---------- */
 async function deviceApi(path, opts){
-  const r = await fetch(path, opts);
+  const r = await fetch(path, {...opts, credentials: 'include'});
   if(r.status===401){ location.replace('/login?next='+encodeURIComponent(location.pathname)); throw new Error('unauthorized'); }
   const j = await r.json().catch(()=>({}));
   if(!r.ok) throw new Error(j.error || r.status);
@@ -490,21 +490,11 @@ window.addEventListener("storage", (e) => {
   if (e.key === "lang") { lang = e.newValue==="en" ? "en" : "zh"; applyLang(); }
 });
 
-// Handle token from URL query parameter (for initial login redirect)
-(function(){
-  const urlParams = new URLSearchParams(window.location.search);
-  const urlToken = urlParams.get('token');
-  if (urlToken) {
-    localStorage.setItem('auth_token', urlToken);
-    const newUrl = window.location.pathname + window.location.hash;
-    history.replaceState(null, '', newUrl);
-  }
-})();
-
 applyLang();
 async function doLogout() {
-  await fetch('/api/auth', { method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'act=logout' });
-  localStorage.removeItem('auth_token');
+  try {
+    await fetch('/api/auth', { method:'POST', credentials: 'include', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'act=logout' });
+  } catch(e) { console.log('logout fetch error', e); }
   location.href = '/';
 }
 document.getElementById('nav-logout').addEventListener('click', doLogout);
