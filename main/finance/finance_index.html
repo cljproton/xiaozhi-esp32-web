@@ -5,31 +5,41 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>金融数据</title>
 <style>
-:root{--bg:#0b0f1a;--card:#111827;--border:#1f2937;--text:#e5e7eb;--dim:#9ca3af;--acc:#67e8f9;--acc2:#22d3ee;--danger:#ef4444;--ok:#22c55e;--provider-fuyao:#67e8f9}
-*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:var(--bg);color:var(--text);line-height:1.6}
-.top-nav{display:flex;gap:10px;margin-bottom:16px;padding:0 16px}
-.top-nav a{color:var(--dim);text-decoration:none;font-size:14px}
-.top-nav a:hover{color:var(--acc)}
-.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px;margin:16px}
-.card h3{margin:0 0 12px;font-size:16px}
-.card h4{margin:0 0 8px;font-size:15px}
-.label{display:block;font-size:13px;color:var(--dim);margin-bottom:6px}
-input,select{width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:#0b0f1a;color:var(--text);font-size:14px}
-input:focus,select:focus{outline:none;border-color:var(--acc)}
-.btn{display:inline-flex;align-items:center;gap:8px;padding:10px 16px;border:none;border-radius:8px;font-size:14px;cursor:pointer;font-weight:500}
-.btn-primary{background:var(--acc);color:#0b0f1a}
-.btn-primary:hover{background:var(--acc2)}
-.btn-danger{background:var(--danger);color:#fff}
-.btn-ghost{background:transparent;color:var(--acc);border:1px solid var(--acc)}
-.row{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px}
-.col{flex:1;min-width:200px}
-.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px}
-.badge-on{background:rgba(34,197,94,.15);color:var(--ok)}
-.badge-off{background:rgba(239,68,68,.15);color:var(--danger)}
+:root{--bg:#070b14;--card:#111827;--line:#26334a;--fg:#e6edf7;--dim:#94a3b8;--acc:#22d3ee;--ok:#3ecf8e;--danger:#ef4444;--provider-fuyao:#67e8f9}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC",sans-serif;background:var(--bg);color:var(--fg);font-size:15px;padding:16px 14px 120px;max-width:640px;margin:0 auto}
+header{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+nav{display:flex;align-items:center;gap:8px}
+nav a{color:var(--dim);text-decoration:none;font-size:13px}
+nav a:hover{color:var(--acc)}
+h1{font-size:18px}
+.banner{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;text-decoration:none;color:var(--fg);margin-bottom:14px}
+.banner-title{font-size:15px;font-weight:700}
+.banner-desc{font-size:12px;color:var(--dim)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:14px}
+.card h2{font-size:15px;margin-bottom:8px;color:var(--dim)}
+.card h3{font-size:16px;margin:0 0 12px}
+.card h4{font-size:15px;margin:0 0 8px}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+input,select{background:var(--bg);border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:8px;font-size:14px;min-width:0}
+input[type=text]{flex:1 1 120px}
+input[type=number]{width:100px}
+select{flex:1 1 100px}
+button{background:var(--acc);color:#06202a;border:0;border-radius:8px;padding:8px 14px;font-size:14px;font-weight:600;cursor:pointer}
+button.ghost{background:transparent;border:1px solid var(--line);color:var(--fg);font-weight:400}
+button.danger{background:transparent;border:1px solid #a33;color:#f88}
+button.small{padding:5px 10px;font-size:13px}
+button:disabled{opacity:.4}
+label{display:block;font-size:13px;color:var(--dim);margin-bottom:4px}
+.hint{font-size:12px;color:var(--dim);line-height:1.6}
 .muted{color:var(--dim);font-size:13px}
-.section{margin:24px 0}
+.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px}
+.badge-on{background:rgba(62,207,142,.15);color:var(--ok)}
+.badge-off{background:rgba(239,68,68,.15);color:var(--danger)}
+.provider-badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;margin-left:8px}
+.provider-fuyao{background:rgba(103,232,249,.15);color:var(--provider-fuyao)}
 .tools-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
-.tool-card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px}
+.tool-card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
 .tool-card h4{margin:0 0 6px;font-size:14px}
 .tool-card .desc{color:var(--dim);font-size:13px;margin-bottom:10px}
 .switch{position:relative;display:inline-block;width:44px;height:24px}
@@ -38,91 +48,90 @@ input:focus,select:focus{outline:none;border-color:var(--acc)}
 .slider:before{position:absolute;content:"";height:18px;width:18px;left:3px;bottom:3px;background:white;border-radius:50%;transition:.3s}
 input:checked+.slider{background:var(--acc)}
 input:checked+.slider:before{transform:translateX(20px)}
-.test-panel{background:#0b0f1a;border:1px solid var(--border);border-radius:10px;padding:16px;margin-top:16px}
+.test-panel{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:16px;margin-top:16px}
 .test-panel label{display:block;margin-bottom:8px;font-size:13px;color:var(--dim)}
-.test-panel textarea{width:100%;min-height:100px;padding:10px;border:1px solid var(--border);border-radius:8px;background:#0b0f1a;color:var(--text);font-family:monospace;font-size:13px;resize:vertical}
-.test-panel .result{margin-top:12px;padding:12px;background:#0b0f1a;border:1px solid var(--border);border-radius:8px;white-space:pre-wrap;font-family:monospace;font-size:12px;max-height:300px;overflow:auto}
-.provider-badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;margin-left:8px}
-.provider-fuyao{background:rgba(103,232,249,.15);color:var(--provider-fuyao)}
-@media(max-width:600px){.col{min-width:100%}}
+.test-panel select,.test-panel textarea{width:100%;min-height:100px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);font-family:monospace;font-size:13px;resize:vertical}
+.test-panel .result{margin-top:12px;padding:12px;background:var(--bg);border:1px solid var(--line);border-radius:8px;white-space:pre-wrap;font-family:monospace;font-size:12px;max-height:300px;overflow:auto}
+.msg{font-size:12px;margin-top:8px;min-height:16px;color:var(--dim)}
+.msg.ok{color:var(--ok)}
+.msg.err{color:var(--danger)}
+.msg.info{color:var(--dim)}
+@media (max-width:480px){
+  body{padding:10px 10px 120px}
+  .card{padding:10px}
+  input,select,textarea{font-size:16px}
+  button.small{padding:8px 12px;font-size:14px}
+}
 </style>
 </head>
 <body>
-<div class="app">
-  <header>
-    <h1 id="app-title">📈 金融数据</h1>
-    <nav class="top-nav">
-      <a href="/" data-i18n="nav_home">🏠 首页</a>
-      <a href="/music" data-i18n="nav_music">🎵 音乐</a>
-      <a href="/radio" data-i18n="nav_radio">📻 电台</a>
-      <a href="/book" data-i18n="nav_book">📖 电子书</a>
-      <a href="/finance" data-i18n="nav_finance" style="color:var(--acc)">📈 金融</a>
-      <a href="/config" data-i18n="nav_config">⚙️ 配置</a>
-      <a href="#" id="nav-logout" data-i18n="nav_logout">🚪 退出</a>
-    </nav>
-  </header>
+<header><h1 id="t-title">📈 金融数据</h1><nav><a href="/" data-i18n="nav_home">🏠 首页</a><a href="/music" data-i18n="nav_music">🎵 音乐</a><a href="/radio" data-i18n="nav_radio">📻 电台</a><a href="/book" data-i18n="nav_book">📖 电子书</a><a href="/config" data-i18n="nav_config">⚙️ 配置</a><a href="#" id="nav-logout" data-i18n="nav_logout">🚪 退出</a></nav></header>
+<a class="banner" href="https://fn.9418666.xyz" target="_blank" rel="noopener">
+  <span class="banner-title">FinNav</span>
+  <span class="banner-desc" id="t-banner-desc">打开更广阔的格局</span>
+</a>
 
-  <main style="padding:0 16px 32px;max-width:960px;margin:0 auto">
-    <!-- 数据源 1：A股行情（福耀 Financial API） -->
-    <section class="card" id="provider-fuyao">
-      <h3>
-        🇨🇳 A股行情（福耀 Financial API）
-        <span class="provider-badge provider-fuyao">FUYAO</span>
-      </h3>
-      <p class="muted">在 <a href="https://fuyao.aicubes.cn/admin/" target="_blank" style="color:var(--provider-fuyao)">官方管理页</a> 获取 API Key，配置后即可使用 A股/指数/基金/期货/期权数据。</p>
-      
-      <!-- API Key 配置 -->
-      <div class="row">
-        <div class="col">
-          <label class="label" for="fuyao-api-key">API Key</label>
-          <input type="password" id="fuyao-api-key" placeholder="输入福耀 API Key" autocomplete="off">
-          <div class="muted" id="fuyao-key-status">未配置</div>
-        </div>
+<div style="max-width:640px;margin:0 auto;padding:0 2px">
+  <!-- 数据源 1：A股行情（福耀 Financial API） -->
+  <section class="card" id="provider-fuyao">
+    <h3>
+      🇨🇳 A股行情（福耀 Financial API）
+      <span class="provider-badge provider-fuyao">FUYAO</span>
+    </h3>
+    <p class="muted">在 <a href="https://fuyao.aicubes.cn/admin/" target="_blank" style="color:var(--provider-fuyao)">官方管理页</a> 获取 API Key，配置后即可使用 A股/指数/基金/期货/期权数据。</p>
+    
+    <!-- API Key 配置 -->
+    <div class="row">
+      <div style="flex:1;min-width:200px">
+        <label class="label" for="fuyao-api-key">API Key</label>
+        <input type="password" id="fuyao-api-key" placeholder="输入福耀 API Key" autocomplete="off">
+        <div class="muted" id="fuyao-key-status">未配置</div>
       </div>
-      <div style="margin-top:12px;display:flex;gap:8px">
-        <button class="btn btn-primary" id="btn-save-fuyao-key">💾 保存</button>
-        <button class="btn btn-danger" id="btn-clear-fuyao-key">🗑️ 清除</button>
-        <button class="btn btn-ghost" id="btn-test-fuyao-key">🔍 测试连接</button>
-      </div>
+    </div>
+    <div class="row">
+      <button id="btn-save-fuyao-key" class="small" data-i18n="fuyao_key_save">💾 保存</button>
+      <button id="btn-clear-fuyao-key" class="small ghost" data-i18n="fuyao_key_clear">清除</button>
+      <button id="btn-test-fuyao-key" class="small" data-i18n="fuyao_key_test">🔍 测试连接</button>
+    </div>
 
-      <!-- 服务管理 -->
-      <div style="margin-top:20px">
-        <h4>🔌 子服务管理</h4>
-        <p class="muted">启用所需的子服务，每个服务提供不同类别的数据工具。</p>
-        <div class="tools-grid" id="fuyao-services-grid"></div>
-      </div>
+    <!-- 服务管理 -->
+    <div style="margin-top:20px">
+      <h4>🔌 子服务管理</h4>
+      <p class="muted">启用所需的子服务，每个服务提供不同类别的数据工具。</p>
+      <div class="tools-grid" id="fuyao-services-grid"></div>
+    </div>
 
-      <!-- 工具白名单与测试 -->
-      <div style="margin-top:20px">
-        <h4>🛠️ 工具权限与测试</h4>
-        <p class="muted">为每个服务配置允许使用的工具白名单（留空=全部），并可直接测试工具调用。</p>
-        <div id="fuyao-tools-config"></div>
-      </div>
-    </section>
+    <!-- 工具白名单与测试 -->
+    <div style="margin-top:20px">
+      <h4>🛠️ 工具权限与测试</h4>
+      <p class="muted">为每个服务配置允许使用的工具白名单（留空=全部），并可直接测试工具调用。</p>
+      <div id="fuyao-tools-config"></div>
+    </div>
+  </section>
 
-    <!-- 缓存与诊断（共用） -->
-    <section class="card">
-      <h3>🧠 缓存与诊断</h3>
-      <div class="row">
-        <div class="col">
-          <label class="label">标的缓存 TTL</label>
-          <input type="number" id="cache-ticker-ttl" value="12" min="1" max="168" style="width:100px"> 小时
-        </div>
-        <div class="col">
-          <label class="label">快照缓存 TTL</label>
-          <input type="number" id="cache-snapshot-ttl" value="30" min="5" max="300" style="width:100px"> 秒
-        </div>
+  <!-- 缓存与诊断（共用） -->
+  <section class="card">
+    <h3>🧠 缓存与诊断</h3>
+    <div class="row">
+      <div style="flex:1;min-width:120px">
+        <label class="label">标的缓存 TTL</label>
+        <input type="number" id="cache-ticker-ttl" value="12" min="1" max="168" style="width:100px"> 小时
       </div>
-      <div style="margin-top:12px;display:flex;gap:8px">
-        <button class="btn btn-ghost" id="btn-clear-cache">🧹 清除缓存</button>
-        <button class="btn btn-ghost" id="btn-refresh-status">🔄 刷新状态</button>
+      <div style="flex:1;min-width:120px">
+        <label class="label">快照缓存 TTL</label>
+        <input type="number" id="cache-snapshot-ttl" value="30" min="5" max="300" style="width:100px"> 秒
       </div>
-      <div class="muted" id="diag-info">点击刷新查看连接状态、错误计数等</div>
-    </section>
-  </main>
+    </div>
+    <div class="row" style="margin-top:12px;display:flex;gap:8px">
+      <button class="btn btn-ghost" id="btn-clear-cache">🧹 清除缓存</button>
+      <button class="btn btn-ghost" id="btn-refresh-status">🔄 刷新状态</button>
+    </div>
+    <div class="muted" id="diag-info">点击刷新查看连接状态、错误计数等</div>
+  </section>
 </div>
 
 <script>
+const $ = (id) => document.getElementById(id);
 const I18N = {
   zh: {
     nav_home: '🏠 首页', nav_music: '🎵 音乐', nav_radio: '📻 电台',
@@ -134,7 +143,8 @@ const I18N = {
     test_ok: '连接测试通过', test_fail: '连接测试失败',
     services: '数据服务', tools: '工具', cache: '缓存',
     diag_refreshed: '诊断信息已刷新',
-    fuyao_key_saved: '福耀 API Key 已保存', fuyao_key_cleared: '福耀 API Key 已清除'
+    fuyao_key_saved: '福耀 API Key 已保存', fuyao_key_cleared: '福耀 API Key 已清除',
+    fuyao_key_save: '💾 保存', fuyao_key_clear: '清除', fuyao_key_test: '🔍 测试连接'
   },
   en: {
     nav_home: '🏠 Home', nav_music: '🎵 Music', nav_radio: '📻 Radio',
@@ -146,7 +156,8 @@ const I18N = {
     test_ok: 'Connection test passed', test_fail: 'Connection test failed',
     services: 'Services', tools: 'Tools', cache: 'Cache',
     diag_refreshed: 'Diagnostics refreshed',
-    fuyao_key_saved: 'Futu API Key saved', fuyao_key_cleared: 'Futu API Key cleared'
+    fuyao_key_saved: 'Futu API Key saved', fuyao_key_cleared: 'Futu API Key cleared',
+    fuyao_key_save: '💾 Save', fuyao_key_clear: 'Clear', fuyao_key_test: '🔍 Test'
   }
 };
 
@@ -154,6 +165,7 @@ let lang = 'zh';
 const T = (key) => I18N[lang][key] || key;
 
 function applyI18N() {
+  document.documentElement.lang = lang;
   document.querySelectorAll('[data-i18n]').forEach(el => {
     const key = el.getAttribute('data-i18n');
     if (I18N[lang][key]) el.textContent = I18N[lang][key];
@@ -234,7 +246,7 @@ async function renderFuyouServices() {
   const grid = document.getElementById('fuyao-services-grid');
   grid.innerHTML = '';
   for (const s of res.servers) {
-    if (!FUYAO_SERVER_IDS.includes(s.id)) continue; // 只显示福耀服务
+    if (!FUYAO_SERVER_IDS.includes(s.id)) continue;
     const meta = FUYAO_SERVICE_META[s.id] || {name: s.id, desc: ''};
     const card = document.createElement('div');
     card.className = 'tool-card';
@@ -244,121 +256,56 @@ async function renderFuyouServices() {
           <h4>${meta.name} <span class="badge ${s.enabled?'badge-on':'badge-off'}">${s.enabled?T('enable'):T('disable')}</span></h4>
           <div class="desc">${meta.desc}</div>
         </div>
-        <label class="switch">
-          <input type="checkbox" ${s.enabled?'checked':''} data-sid="${s.id}">
-          <span class="slider"></span>
-        </label>
-      </div>
-    `;
-    card.querySelector('input').onchange = async (e) => {
-      await api('/api/finance/config', {method:'POST', body:JSON.stringify({servers:[{id:s.id, enabled:e.target.checked}]})});
-      showToast(e.target.checked ? T('enable') : T('disable'));
-      await renderFuyouServices();
-      await renderFuyouToolsConfig();
-    };
+        <label class="switch"><input type="checkbox" ${s.enabled?'checked':''} data-sid="${s.id}"><span class="slider"></span></label>
+      </div>`;
     grid.appendChild(card);
   }
+  grid.querySelectorAll('input[type=checkbox]').forEach(cb => {
+    cb.onchange = async () => {
+      const sid = cb.dataset.sid;
+      const res = await api('/api/finance/config', {method:'POST', body:JSON.stringify({server_id:sid, enabled:cb.checked})});
+      if (!res?.ok) { cb.checked = !cb.checked; showToast('切换失败'); }
+    };
+  });
 }
 
-// 工具配置（福耀）
+// 工具白名单（福耀）
 async function renderFuyouToolsConfig() {
   const res = await api('/api/finance/config');
   if (!res) return;
   const container = document.getElementById('fuyao-tools-config');
   container.innerHTML = '';
-  
-  for (const s of res.servers) {
-    if (!FUYAO_SERVER_IDS.includes(s.id)) continue;
-    const meta = FUYAO_SERVICE_META[s.id] || {name: s.id};
-    const section = document.createElement('div');
-    section.style.marginBottom = '20px';
-    section.innerHTML = `
-      <h4 style="margin:0 0 12px;display:flex;align-items:center;gap:8px">
-        ${meta.name} <span class="badge ${s.enabled?'badge-on':'badge-off'}">${s.enabled?T('enable'):T('disable')}</span>
-      </h4>
-      <div class="row" style="margin-bottom:12px">
-        <div class="col">
-          <label class="label">${T('allowed_tools')} (逗号分隔，留空=全部)</label>
-          <input type="text" class="tools-input" data-sid="${s.id}" value="${s.allowed_tools.join(', ')}" placeholder="tool1, tool2, ...">
-        </div>
-      </div>
-      <div class="test-panel" style="display:none" data-test-panel="${s.id}">
-        <label>${T('tools')} 测试</label>
-        <select class="test-tool-select" style="width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;background:#0b0f1a;color:var(--text);margin-bottom:8px">
-          <option value="">-- 选择工具 --</option>
-        </select>
-        <label class="label" style="margin-top:8px">参数 (JSON)</label>
-        <textarea class="test-args" placeholder='{"thscode":"600519.SH"}'></textarea>
-        <div style="margin-top:12px;display:flex;gap:8px">
-          <button class="btn btn-primary test-run-btn">▶️ 执行</button>
-        </div>
-        <div class="result" style="display:none"></div>
-      </div>
-      <button class="btn btn-ghost toggle-test-btn" data-sid="${s.id}" style="margin-top:8px">🔧 显示测试面板</button>
-    `;
-    container.appendChild(section);
-    
-    // 绑定工具白名单保存
-    section.querySelector('.tools-input').onchange = async (e) => {
-      const tools = e.target.value.split(',').map(t=>t.trim()).filter(t=>t);
-      await api('/api/finance/config', {method:'POST', body:JSON.stringify({servers:[{id:s.id, allowed_tools:tools}]})});
-      showToast('工具白名单已更新');
-      await renderFuyouToolsConfig();
-    };
-    
-    // 切换测试面板
-    section.querySelector('.toggle-test-btn').onclick = async (e) => {
-      const panel = section.querySelector('[data-test-panel]');
-      const isHidden = panel.style.display === 'none';
-      panel.style.display = isHidden ? 'block' : 'none';
-      e.target.textContent = isHidden ? '🔧 隐藏测试面板' : '🔧 显示测试面板';
-      if (isHidden) {
-        // 加载可用工具列表
-        const toolsRes = await api('/api/finance/status');
-        if (toolsRes && toolsRes.servers) {
-          const srv = toolsRes.servers.find(x=>x.id===s.id);
-          if (srv && srv.tools) {
-            const select = panel.querySelector('.test-tool-select');
-            select.innerHTML = '<option value="">-- 选择工具 --</option>';
-            for (const t of srv.tools) {
-              select.innerHTML += `<option value="${t}">${t}</option>`;
-            }
-          }
-        }
-      }
-    };
-    
-    // 执行测试
-    section.querySelector('.test-run-btn').onclick = async () => {
-      const panel = section.querySelector('[data-test-panel]');
-      const tool = panel.querySelector('.test-tool-select').value;
-      const argsText = panel.querySelector('.test-args').value;
-      const resultDiv = panel.querySelector('.result');
-      const btn = panel.querySelector('.test-run-btn');
-      
-      if (!tool) return showToast('请选择工具');
-      let args = {};
-      try { args = JSON.parse(argsText || '{}'); } catch { return showToast('参数 JSON 格式错误'); }
-      
-      btn.disabled = true; btn.textContent = '执行中...';
-      resultDiv.style.display = 'block';
-      resultDiv.textContent = '执行中...';
-      
-      const res = await api('/api/finance/test', {method:'POST', body:JSON.stringify({tool, arguments:args})});
-      btn.disabled = false; btn.textContent = '▶️ 执行';
-      
-      if (res) {
-        resultDiv.textContent = JSON.stringify(res, null, 2);
-      } else {
-        resultDiv.textContent = '请求失败';
-      }
-    };
+  const servers = res.servers.filter(s => FUYAO_SERVER_IDS.includes(s.id));
+  for (const s of servers) {
+    if (!s.tools || !s.tools.length) continue;
+    const details = document.createElement('details');
+    details.style.marginBottom = '12px';
+    details.open = s.enabled;
+    details.innerHTML = `<summary style="cursor:pointer;font-weight:600;padding:4px">${s.id} (${s.tools.length} 个工具)</summary><div style="padding:8px;max-height:300px;overflow:auto"></div>`;
+    const list = details.querySelector('div');
+    for (const tool of s.tools) {
+      const label = document.createElement('label');
+      label.style.cssText = 'display:flex;align-items:center;gap:8px;padding:6px 0;font-size:13px';
+      label.innerHTML = `<input type="checkbox" ${s.enabled_tools?.includes(tool)?'checked':''} data-sid="${s.id}" data-tool="${tool}"><span>${tool}</span>`;
+      list.appendChild(label);
+    }
+    container.appendChild(details);
   }
+  container.querySelectorAll('input[type=checkbox]').forEach(cb => {
+    cb.onchange = async () => {
+      const sid = cb.dataset.sid, tool = cb.dataset.tool;
+      const res = await api('/api/finance/config', {method:'POST', body:JSON.stringify({server_id:sid, tool:tool, enabled:cb.checked})});
+      if (!res?.ok) { cb.checked = !cb.checked; showToast('切换失败'); }
+    };
+  });
 }
 
 // 缓存与诊断
+document.getElementById('cache-ticker-ttl').onchange = () => showToast('缓存设置已修改（需后端支持）');
+document.getElementById('cache-snapshot-ttl').onchange = () => showToast('缓存设置已修改（需后端支持）');
+
 document.getElementById('btn-clear-cache').onclick = async () => {
-  const res = await api('/api/finance/cache/clear', {method:'POST'});
+  const res = await api('/api/finance/cache', {method:'POST'});
   if (res?.ok) showToast(T('cache_cleared'));
   else showToast('清除失败');
 };
@@ -371,24 +318,22 @@ document.getElementById('btn-refresh-status').onclick = async () => {
   }
 };
 
+// 登出
+async function doLogout() {
+  try {
+    await fetch('/api/auth', {method:'POST', credentials:'include', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'act=logout'});
+  } catch(e) { console.log('logout fetch error', e); }
+  location.href = '/';
+}
+document.getElementById('nav-logout').addEventListener('click', doLogout);
+
 // 初始化
 async function init() {
   applyI18N();
-  async function doLogout() {
-    try {
-      await fetch('/api/auth', { method:'POST', credentials: 'include', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'act=logout' });
-    } catch(e) { console.log('logout fetch error', e); }
-    location.href = '/';
-  }
-  document.getElementById('nav-logout').addEventListener('click', doLogout);
   await loadFuyouKeyStatus();
   await renderFuyouServices();
   await renderFuyouToolsConfig();
-  
-  document.getElementById('cache-ticker-ttl').onchange = () => showToast('缓存设置已修改（需后端支持）');
-  document.getElementById('cache-snapshot-ttl').onchange = () => showToast('缓存设置已修改（需后端支持）');
 }
-
 init();
 </script>
 </body>

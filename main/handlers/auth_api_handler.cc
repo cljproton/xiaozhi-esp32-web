@@ -88,6 +88,9 @@ fetch('/api/auth').then(r=>r.json()).then(d=>{
 }).catch(()=>{});
 $('password').addEventListener('keydown',e=>{if(e.key==='Enter')document.getElementById('submit').click();});
 
+// Prevent native form submission (GET with query params)
+document.getElementById('login-form').addEventListener('submit', e => { e.preventDefault(); });
+
 // Login form submission
 document.getElementById('submit').addEventListener('click', async () => {
   const password = document.getElementById('password').value;

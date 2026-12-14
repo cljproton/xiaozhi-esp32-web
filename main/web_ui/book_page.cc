@@ -7,26 +7,36 @@ const char* const kBookPageHtml = R"HTML(<!DOCTYPE html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>电子书 - 小智</title>
 <style>
-:root{--bg:#070b14;--card:#111827;--line:#26334a;--fg:#e6edf7;--dim:#94a3b8;--acc:#22d3ee}
+:root{--bg:#070b14;--card:#111827;--line:#26334a;--fg:#e6edf7;--dim:#94a3b8;--acc:#22d3ee;--ok:#3ecf8e}
 *{box-sizing:border-box;margin:0;padding:0}
-body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif;background:var(--bg);color:var(--fg);min-height:100vh;padding:16px 14px 250px}
-.app{max-width:560px;margin:0 auto}
-.top-nav{display:flex;gap:12px;margin-bottom:16px}
-.top-nav a{color:var(--dim);text-decoration:none;font-size:14px}
-h1{font-size:1.4rem;margin-bottom:16px}
-h2{font-size:1.1rem;margin-bottom:12px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:16px}
-label{display:block;font-size:13px;color:var(--dim);margin-bottom:4px}
-input,select{width:100%;background:var(--bg);border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:9px;font-size:14px;margin-bottom:10px}
-button{background:var(--acc);color:#06202a;border:0;border-radius:8px;padding:9px 14px;font-size:14px;font-weight:600;cursor:pointer}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif;background:var(--bg);color:var(--fg);font-size:15px;padding:16px 14px 250px;max-width:640px;margin:0 auto}
+header{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+nav{display:flex;align-items:center;gap:8px}
+nav a{color:var(--dim);text-decoration:none;font-size:13px}
+nav a:hover{color:var(--acc)}
+h1{font-size:18px}
+.banner{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;text-decoration:none;color:var(--fg);margin-bottom:14px}
+.banner-title{font-size:15px;font-weight:700}
+.banner-desc{font-size:12px;color:var(--dim)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:14px}
+.card h2{font-size:15px;margin-bottom:8px;color:var(--dim)}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+input,select{background:var(--bg);border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:8px;font-size:14px;min-width:0}
+input[type=text]{flex:1 1 120px}
+input[type=password]{flex:1 1 120px}
+select{flex:1 1 100px}
+button{background:var(--acc);color:#06202a;border:0;border-radius:8px;padding:8px 14px;font-size:14px;font-weight:600;cursor:pointer}
+button.ghost{background:transparent;border:1px solid var(--line);color:var(--fg);font-weight:400}
+button.danger{background:transparent;border:1px solid #a33;color:#f88}
+button.small{padding:5px 10px;font-size:13px}
 button:disabled{opacity:.4}
-.row{display:flex;gap:8px;align-items:center}
-.row>*{flex:1}
+label{display:block;font-size:13px;color:var(--dim);margin-bottom:4px}
 .hint{font-size:12px;color:var(--dim);line-height:1.6}
-.msg{font-size:12px;margin-top:8px;min-height:16px;color:#94a3b8}
-.msg.ok{color:#4ade80}
-.msg.err{color:#f88}
-.msg.info{color:#94a3b8}
+.muted{color:var(--dim);font-size:13px}
+.msg{font-size:12px;margin-top:8px;min-height:16px;color:var(--dim)}
+.msg.ok{color:var(--ok)}
+.msg.err{color:#ef4444}
+.msg.info{color:var(--dim)}
 .book-item{display:flex;align-items:center;gap:8px;padding:10px;border-bottom:1px solid var(--line);cursor:pointer}
 .book-item:hover{background:rgba(34,211,238,.08)}
 .book-item .name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -44,13 +54,22 @@ button:disabled{opacity:.4}
 .volume input{flex:1;min-width:60px;accent-color:var(--acc)}
 #volume-value{min-width:3ch;text-align:center;color:var(--fg);font-variant-numeric:tabular-nums}
 .hidden{display:none}
+@media (max-width:480px){
+  body{padding:10px 10px 250px}
+  .card{padding:10px}
+  input,select,textarea{font-size:16px}
+  button.small{padding:8px 12px;font-size:14px}
+}
 </style>
 </head>
 <body>
-<div class="app">
-  <div class="top-nav"><a href="/" data-i18n="nav_home">🏠 首页</a><a href="/music" data-i18n="nav_music">🎵 音乐</a><a href="/radio" data-i18n="nav_radio">📻 电台</a><a href="/finance" data-i18n="nav_finance">📈 金融</a><a href="/config" data-i18n="nav_config">⚙️ 配置</a><a href="#" id="nav-logout" data-i18n="nav_logout">🚪 退出</a></div>
-  <h1 data-i18n="title">📖 电子书</h1>
+<header><h1 data-i18n="title">📖 电子书</h1><nav><a href="/" data-i18n="nav_home">🏠 首页</a><a href="/music" data-i18n="nav_music">🎵 音乐</a><a href="/radio" data-i18n="nav_radio">📻 电台</a><a href="/finance" data-i18n="nav_finance">📈 金融</a><a href="/config" data-i18n="nav_config">⚙️ 配置</a><a href="#" id="nav-logout" data-i18n="nav_logout">🚪 退出</a></nav></header>
+<a class="banner" href="https://fn.9418666.xyz" target="_blank" rel="noopener">
+  <span class="banner-title">FinNav</span>
+  <span class="banner-desc" id="t-banner-desc">打开更广阔的格局</span>
+</a>
 
+<div style="max-width:640px;margin:0 auto;padding:0 2px">
   <div class="card hidden" id="recent-card">
     <h2 data-i18n="recent_title">最近播放</h2>
     <div id="recent-book"></div>
@@ -106,7 +125,7 @@ async function api(path,opt={}){const r=await fetch(path,{...opt,credentials:'in
 const esc=s=>String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const setMsg=(id,text,kind)=>{const el=$(id);el.textContent=text;el.className='msg'+(kind?' '+kind:'')};
 const LANG_KEY='lang';let lang=localStorage.getItem(LANG_KEY)==='en'?'en':'zh';
-const I18N={zh:{title:'📖 电子书',doc_title:'电子书 - 小智',user_ph:'用户名',pass_ph:'密码',test_text:'你好，这是语音测试',books_unit:' 本',recent_title:'最近播放',continue_reading:'继续',last_played:'上次播放',nav_home:'🏠 首页',nav_music:'🎵 音乐',nav_radio:'📻 电台',nav_finance:'📈 金融',nav_config:'⚙️ 配置',nav_logout:'🚪 退出',books_title:'WebDAV 书目',book_url:'WebDAV 目录 URL',book_hint:'仅支持 TXT（UTF-8 / GBK）。',save_source:'保存书源',prev_page:'上一页',next_page:'下一页',tts_title:'TTS 设置',tts_provider:'方案',tts_voice:'音色',tts_speed:'语速（%）',tts_url:'HTTP TTS URL',api_key:'API Key（可选）',save_tts:'保存 TTS 设置',test_voice:'测试语音',try_voice:'试听效果',prev_chap:'上一章',next_chap:'下一章',play:'播放',pause:'暂停',resume:'继续',stop:'停止',replay:'重播',volume:'音量',loading:'加载中…',started:'已开始播放',failed:'加载失败',found:'找到 {n} 本书',no_books:'未找到 TXT',saving:'保存中…',source_saved:'书源已保存',saved:'已保存',synth:'合成中…',trying:'试听中…',test_failed:'测试失败',playing:'播放中',not_playing:'未播放',read_failed:'书源读取失败',read:'已读'},en:{title:'📖 Books',doc_title:'Books - XiaoZhi',user_ph:'Username',pass_ph:'Password',test_text:'Hello, this is a voice test',books_unit:' books',recent_title:'Recently read',continue_reading:'Resume',last_played:'Last played',nav_home:'🏠 Home',nav_music:'🎵 Music',nav_radio:'📻 Radio',nav_finance:'📈 Finance',nav_config:'⚙️ Settings',nav_logout:'🚪 Logout',books_title:'WebDAV books',book_url:'WebDAV directory URL',book_hint:'TXT only (UTF-8 / GBK).',save_source:'Save source',prev_page:'Prev',next_page:'Next',tts_title:'TTS settings',tts_provider:'Provider',tts_voice:'Voice',tts_speed:'Speed (%)',tts_url:'HTTP TTS URL',api_key:'API key (optional)',save_tts:'Save TTS settings',test_voice:'Test voice',try_voice:'Preview',prev_chap:'Prev',next_chap:'Next',play:'Play',pause:'Pause',resume:'Resume',stop:'Stop',replay:'Replay',volume:'Volume',loading:'Loading…',started:'Playback started',failed:'Load failed',found:'{n} books found',no_books:'No TXT files found',saving:'Saving…',source_saved:'Source saved',saved:'Saved',synth:'Synthesizing…',trying:'Playing preview…',test_failed:'Test failed',playing:'Playing',not_playing:'Not playing',read_failed:'Source read failed',read:'Read'}};
+const I18N={zh:{title:'📖 电子书',doc_title:'电子书 - 小智',user_ph:'用户名',pass_ph:'密码',test_text:'你好，这是语音测试',books_unit:' 本',recent_title:'最近播放',continue_reading:'继续',last_played:'上次播放',nav_home:'🏠 首页',nav_music:'🎵 音乐',nav_radio:'📻 电台',nav_finance:'📈 金融',nav_config:'⚙️ 配置',nav_logout:'🚪 退出',books_title:'WebDAV 书目',book_url:'WebDAV 目录 URL',book_hint:'仅支持 TXT（UTF-8 / GBK）。',save_source:'保存书源',prev_page:'上一页',next_page:'下一页',tts_title:'TTS 设置',tts_provider:'方案',tts_voice:'音色',tts_speed:'语速（%）',tts_url:'HTTP TTS URL',api_key:'API Key（可选）',save_tts:'保存 TTS 设置',test_voice:'测试语音',try_voice:'试听效果',prev_chap:'上一章',next_chap:'下一章',play:'播放',pause:'暂停',resume:'继续',stop:'停止',replay:'重播',volume:'音量',loading:'加载中…',started:'已开始播放',failed:'加载失败',found:'找到 {n} 本书',no_books:'未找到 TXT',saving:'保存中…',source_saved:'书源已保存',saved:'已保存',synth:'合成中…',trying:'试听中…',test_failed:'测试失败',playing:'播放中',not_playing:'未播放',read_failed:'书源读取失败',read:'已读',banner_desc:'打开更广阔的格局'},en:{title:'📖 Books',doc_title:'Books - XiaoZhi',user_ph:'Username',pass_ph:'Password',test_text:'Hello, this is a voice test',books_unit:' books',recent_title:'Recently read',continue_reading:'Resume',last_played:'Last played',nav_home:'🏠 Home',nav_music:'🎵 Music',nav_radio:'📻 Radio',nav_finance:'📈 Finance',nav_config:'⚙️ Settings',nav_logout:'🚪 Logout',books_title:'WebDAV books',book_url:'WebDAV directory URL',book_hint:'TXT only (UTF-8 / GBK).',save_source:'Save source',prev_page:'Prev',next_page:'Next',tts_title:'TTS settings',tts_provider:'Provider',tts_voice:'Voice',tts_speed:'Speed (%)',tts_url:'HTTP TTS URL',api_key:'API key (optional)',save_tts:'Save TTS settings',test_voice:'Test voice',try_voice:'Preview',prev_chap:'Prev',next_chap:'Next',play:'Play',pause:'Pause',resume:'Resume',stop:'Stop',replay:'Replay',volume:'Volume',loading:'Loading…',started:'Playback started',failed:'Load failed',found:'{n} books found',no_books:'No TXT files found',saving:'Saving…',source_saved:'Source saved',saved:'Saved',synth:'Synthesizing…',trying:'Playing preview…',test_failed:'Test failed',playing:'Playing',not_playing:'Not playing',read_failed:'Source read failed',read:'Read',banner_desc:'Open a wider world'}};
 const tr=k=>I18N[lang][k]||I18N.zh[k]||k;
 function applyLang(){document.documentElement.lang=lang;document.title=tr('doc_title');document.querySelectorAll('[data-i18n]').forEach(el=>{el.textContent=tr(el.getAttribute('data-i18n'))});document.querySelectorAll('[data-i18n-ph]').forEach(el=>{el.placeholder=tr(el.getAttribute('data-i18n-ph'))});$('tts-test-text').value=tr('test_text');loadStatus()}
 window.addEventListener('storage',e=>{if(e.key===LANG_KEY){lang=e.newValue==='en'?'en':'zh';applyLang()}});
