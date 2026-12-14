@@ -301,6 +301,20 @@ public:
                         std::lock_guard<std::mutex> lock(self->url_mutex_);
                         url = self->last_url_;
                     }
+                    // HLS playlist 里的 #EXT-X-PROGRAM-DATE-TIME 会让 vendor 的
+                    // hls_lib 解析不到分片；只在这种请求上做行过滤，分片原样透传。
+                    {
+                        char req_url[256] = {};
+                        bool is_playlist =
+                            msg->http_client &&
+                            esp_http_client_get_url(
+                                static_cast<esp_http_client_handle_t>(msg->http_client), req_url,
+                                sizeof(req_url)) == ESP_OK &&
+                            strstr(req_url, ".m3u8") != nullptr;
+                        std::lock_guard<std::mutex> lock(self->playlist_filter_mutex_);
+                        self->sanitize_playlist_ = is_playlist;
+                        self->playlist_line_.clear();
+                    }
                     // HLS 每个分片都会新建 HTTP 请求，这是正常行为，不是断线。
                     // 只有直连流才把第二次 PRE_REQUEST 当作服务器重置。
                     if (url.find(".m3u8") != std::string::npos) {
@@ -330,6 +344,61 @@ public:
                 if (msg->event_id == HTTP_STREAM_ON_RESPONSE) {
                     // 每 3KB 一次，I 级在 115200 串口下每片要阻塞约 100ms
                     ESP_LOGV(TAG, "HTTP data: %d bytes", msg->buffer_len);
+                    bool sanitize = false;
+                    {
+                        std::lock_guard<std::mutex> lock(self->playlist_filter_mutex_);
+                        sanitize = self->sanitize_playlist_;
+                    }
+                    if (sanitize && msg->buffer && msg->buffer_len > 0 && msg->http_client) {
+                        char* enc = nullptr;
+                        if (esp_http_client_get_header(
+                                static_cast<esp_http_client_handle_t>(msg->http_client),
+                                "Content-Encoding", &enc) == ESP_OK &&
+                            enc && strncasecmp(enc, "gzip", 4) == 0) {
+                            return 0;  // 压缩列表交给 vendor 解码，避免破坏 gzip 数据
+                        }
+                        char* buf = static_cast<char*>(msg->buffer);
+                        char* out = buf;
+                        std::lock_guard<std::mutex> lock(self->playlist_filter_mutex_);
+                        while (out - buf < msg->buffer_len) {
+                            // 新数据写到已输出字节之后，保留了的行则往前压实。
+                            char* src = out;
+                            int raw = esp_http_client_read(
+                                static_cast<esp_http_client_handle_t>(msg->http_client), src,
+                                msg->buffer_len - (out - buf));
+                            if (raw < 0) {
+                                return out > buf ? static_cast<int>(out - buf) : raw;
+                            }
+                            static const char kPdate[] = "#EXT-X-PROGRAM-DATE-TIME:";
+                            for (int i = 0; i < raw; ++i) {
+                                self->playlist_line_.push_back(src[i]);
+                                if (src[i] != '\n') {
+                                    continue;
+                                }
+                                bool is_pdate = self->playlist_line_.compare(0, sizeof(kPdate) - 1,
+                                                                             kPdate) == 0;
+                                size_t len = self->playlist_line_.size();
+                                if (!is_pdate && out + len <= buf + msg->buffer_len) {
+                                    memcpy(out, self->playlist_line_.data(), len);
+                                    out += len;
+                                }
+                                self->playlist_line_.clear();
+                            }
+                            if (raw == 0 || out > buf) {
+                                if (raw == 0 && !self->playlist_line_.empty()) {
+                                    size_t len = self->playlist_line_.size();
+                                    if (out + len > buf + msg->buffer_len) {
+                                        len = msg->buffer_len - (out - buf);
+                                    }
+                                    memcpy(out, self->playlist_line_.data(), len);
+                                    out += len;
+                                    self->playlist_line_.clear();
+                                }
+                                break;
+                            }
+                        }
+                        return static_cast<int>(out - buf);
+                    }
                 }
                 if (msg->event_id == HTTP_STREAM_FINISH_REQUEST) {
                     ESP_LOGI(TAG, "HTTP request finished, took %lld ms",
@@ -880,6 +949,11 @@ private:
     std::string current_url_;
     std::string last_url_;
     std::mutex url_mutex_;
+    // vendor 的 hls_lib 解析不到带 #EXT-X-PROGRAM-DATE-TIME 的分片，
+    // 在 HTTP IO 的 ON_RESPONSE 里按行剔除该标签，原始分片不受影响。
+    std::mutex playlist_filter_mutex_;
+    bool sanitize_playlist_ = false;
+    std::string playlist_line_;
     std::atomic<bool> expect_first_request_{false};
     std::atomic<bool> restart_pending_{false};
     esp_timer_handle_t restart_backoff_timer_ = nullptr;
