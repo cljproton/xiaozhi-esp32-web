@@ -46,7 +46,8 @@ static std::string OldNvsKey(const std::string& server_id, const std::string& su
 
 void McpManager::LoadFromNVS() {
     Settings settings(NVS_NAMESPACE, false);
-    api_key_ = settings.GetString("api_key", "");
+    // API Key 与 /api/finance/config 共用 finance 命名空间，避免两处各存一份
+    api_key_ = Settings("finance", false).GetString("api_key", "");
     
     // Migrate old NVS keys (longer than 15 chars) to new short keys
     Settings settings_rw(NVS_NAMESPACE, true);
@@ -109,13 +110,12 @@ void McpManager::LoadFromNVS() {
         }
     }
     // 缓存配置
-    cache_config_.ticker_ttl_hours = settings.GetInt("cache_ticker_ttl", 12);
-    cache_config_.snapshot_ttl_seconds = settings.GetInt("cache_snapshot_ttl", 30);
+    cache_config_.ticker_ttl_hours = settings.GetInt("cache_tick_ttl", 12);
+    cache_config_.snapshot_ttl_seconds = settings.GetInt("cache_snap_ttl", 30);
 }
 
 void McpManager::SaveToNVS() {
     Settings settings(NVS_NAMESPACE, true);
-    settings.SetString("api_key", api_key_);
     
     for (const auto& config : server_configs_) {
         settings.SetBool(NvsKey(config.id, "en"), config.enabled);
@@ -129,8 +129,8 @@ void McpManager::SaveToNVS() {
     }
     
     // 缓存配置
-    settings.SetInt("cache_ticker_ttl", cache_config_.ticker_ttl_hours);
-    settings.SetInt("cache_snapshot_ttl", cache_config_.snapshot_ttl_seconds);
+    settings.SetInt("cache_tick_ttl", cache_config_.ticker_ttl_hours);
+    settings.SetInt("cache_snap_ttl", cache_config_.snapshot_ttl_seconds);
 }
 
 void McpManager::Initialize(const std::string& api_key) {
@@ -234,19 +234,24 @@ std::string McpManager::SanitizeToolName(const std::string& server_id, const std
 
 void McpManager::RegisterProxyTools(McpHttpClient* client, const McpServerEntry& config) {
     if (!client || !client->IsConnected()) return;
-    
+
+    // 只注册白名单里的工具：云端 MCP 只接受 32 个工具，把上百个代理工具全塞进去
+    // 会被截断并在设备上弹“工具数量已达上限”。空白名单 = 一个都不注册。
+    if (config.allowed_tools.empty()) {
+        ESP_LOGI(TAG, "[%s] no whitelisted tools, nothing registered", config.id.c_str());
+        return;
+    }
+
     const auto& tools = client->GetTools();
     for (const auto& tool_def : tools) {
-        if (!config.allowed_tools.empty()) {
-            bool allowed = false;
-            for (const auto& allowed_tool : config.allowed_tools) {
-                if (allowed_tool == tool_def.name) {
-                    allowed = true;
-                    break;
-                }
+        bool allowed = false;
+        for (const auto& allowed_tool : config.allowed_tools) {
+            if (allowed_tool == tool_def.name) {
+                allowed = true;
+                break;
             }
-            if (!allowed) continue;
         }
+        if (!allowed) continue;
         
         std::string proxy_name = SanitizeToolName(config.id, tool_def.name);
         
@@ -309,7 +314,8 @@ void McpManager::RegisterProxyTools(McpHttpClient* client, const McpServerEntry&
 }
 
 void McpManager::UnregisterProxyTools(const std::string& server_id) {
-    ESP_LOGI(finance::TAG, "Tools for server %s should be hidden (restart recommended)", server_id.c_str());
+    // 代理工具的回调捕获了 McpHttpClient 裸指针，必须先摘掉工具再销毁客户端
+    mcp_server_.RemoveToolsWithPrefix("finance_" + server_id + "_");
 }
 
 std::vector<std::string> McpManager::GetServerTools(const std::string& server_id) const {
@@ -419,8 +425,8 @@ void McpManager::SetCacheConfig(const finance::CacheConfig& config) {
     cache_config_ = config;
     // 保存到 NVS
     Settings settings(NVS_NAMESPACE, true);
-    settings.SetInt("cache_ticker_ttl", config.ticker_ttl_hours);
-    settings.SetInt("cache_snapshot_ttl", config.snapshot_ttl_seconds);
+    settings.SetInt("cache_tick_ttl", config.ticker_ttl_hours);
+    settings.SetInt("cache_snap_ttl", config.snapshot_ttl_seconds);
 }
 
 finance::CacheConfig McpManager::GetCacheConfig() const {

@@ -249,10 +249,9 @@ void Application::Initialize() {
 
     // 初始化金融数据 MCP 管理器
     finance_mcp_manager_ = std::make_unique<finance::McpManager>(mcp_server);
-    // 从 NVS 读取 API Key 并初始化
-    Settings finance_settings("finance", false);
-    std::string api_key = finance_settings.GetString("api_key", "");
-    finance_mcp_manager_->Initialize(api_key);
+    // 这里只取 API Key：board.StartNetwork() 在本函数之后才调用，tcpip 还没初始化，
+    // 此时发起 HTTPS 会让 lwIP 断言 Invalid mbox 直接重启。连接动作放到联网事件里。
+    finance_mcp_manager_->SetApiKey(Settings("finance", false).GetString("api_key", ""));
 
     // 初始化 PlaybackScheduler
     playback_scheduler_->Initialize(*this);
@@ -590,6 +589,18 @@ void Application::HandleNetworkConnectedEvent() {
     if (!weather_started) {
         weather_started = true;
         weather::Initialize("", nullptr);
+    }
+
+    // 金融 MCP 走 HTTPS，必须等 tcpip 就绪且拿到 IP；刷新会阻塞十几秒，单独开任务跑。
+    static bool finance_mcp_started = false;
+    if (!finance_mcp_started && finance_mcp_manager_) {
+        finance_mcp_started = true;
+        xTaskCreate(
+            [](void* arg) {
+                static_cast<Application*>(arg)->finance_mcp_manager_->RefreshAll();
+                vTaskDelete(nullptr);
+            },
+            "finance_mcp", 8192, this, 3, nullptr);
     }
 
     // Update the status bar immediately to show the network state

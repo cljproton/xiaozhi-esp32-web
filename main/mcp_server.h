@@ -473,6 +473,8 @@ public:
                  const PropertyList& properties, ContextToolCallback callback);
     void AddUserOnlyTool(const std::string& name, const std::string& description,
                          const PropertyList& properties, ToolCallback callback);
+    // 移除名字以 prefix 开头的工具，用于卸载代理工具，避免回调持有已销毁的客户端。
+    void RemoveToolsWithPrefix(const std::string& prefix);
     void ParseMessage(const cJSON* json, ResponseSender response_sender = nullptr);
     void ParseMessage(const std::string& message, ResponseSender response_sender = nullptr);
     // Shared music playback entry reused by the `self.music.play` tool and the HTTP API.

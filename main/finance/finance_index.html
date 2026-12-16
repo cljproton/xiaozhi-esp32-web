@@ -104,7 +104,7 @@ input:checked+.slider:before{transform:translateX(20px)}
     <!-- 工具白名单与测试 -->
     <div style="margin-top:20px">
       <h4>🛠️ 工具权限与测试</h4>
-      <p class="muted">为每个服务配置允许使用的工具白名单（留空=全部），并可直接测试工具调用。</p>
+      <p class="muted">勾选要交给 AI 的工具（不勾选则不注册）。云端 MCP 最多接受 32 个工具，够用即可，全选会被截断。</p>
       <div id="fuyao-tools-config"></div>
     </div>
   </section>
@@ -233,8 +233,25 @@ document.getElementById('btn-clear-fuyao-key').onclick = async () => {
 document.getElementById('btn-test-fuyao-key').onclick = async () => {
   const btn = document.getElementById('btn-test-fuyao-key');
   btn.disabled = true; btn.textContent = '测试中...';
-  const res = await api('/api/finance/test', {method:'POST', body:JSON.stringify({tool:'finance_meta_tickers_search', arguments:{q:'茅台',asset_type:'a-share',limit:1}})});
+  // 工具清单不校验 API Key，只有真正调用工具才会校验，所以这里必须调一次工具
+  const cfg = await api('/api/finance/config');
+  const meta = cfg?.servers?.find(s => s.id === 'meta' && s.connected);
+  let tool = null, args = {};
+  if (meta) {
+    tool = 'finance_meta_get_meta_tickers_search';
+    args = {q:'茅台', limit:1};
+  } else {
+    const srv = cfg?.servers?.find(s => s.connected && s.tools?.length);
+    if (srv) tool = 'finance_' + srv.id + '_' + srv.tools[0];
+  }
+  if (!tool) {
+    btn.disabled = false; btn.textContent = '🔍 测试连接';
+    return showToast('请先启用「标的元数据」或任一服务');
+  }
+  const res = await api('/api/finance/test', {method:'POST', body:JSON.stringify({tool, arguments: args})});
   btn.disabled = false; btn.textContent = '🔍 测试连接';
+  const diag = document.getElementById('diag-info');
+  if (diag) diag.textContent = JSON.stringify({tool, args, response: res}, null, 2);
   if (res && res.code === 0) showToast(T('test_ok'));
   else showToast(T('test_fail') + ': ' + (res?.message || '未知错误'));
 };
@@ -264,7 +281,19 @@ async function renderFuyouServices() {
     cb.onchange = async () => {
       const sid = cb.dataset.sid;
       const res = await api('/api/finance/config', {method:'POST', body:JSON.stringify({server_id:sid, enabled:cb.checked})});
-      if (!res?.ok) { cb.checked = !cb.checked; showToast('切换失败'); }
+      if (!res?.ok) { cb.checked = !cb.checked; showToast('切换失败'); return; }
+      // 启用后要先连上才会返回工具清单，最多等 8 秒再刷新页面数据
+      if (cb.checked) {
+        for (let i = 0; i < 10; i++) {
+          await new Promise(r => setTimeout(r, 800));
+          const cfg = await api('/api/finance/config');
+          const s = cfg?.servers?.find(x => x.id === sid);
+          if (s && (s.connected || !s.enabled)) break;
+        }
+        showToast('已连接，请在下方「工具白名单」勾选要交给 AI 的工具');
+      }
+      await renderFuyouServices();
+      await renderFuyouToolsConfig();
     };
   });
 }

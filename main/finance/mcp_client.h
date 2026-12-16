@@ -36,16 +36,12 @@ public:
     const std::string& GetServerId() const { return config_.name; }
 
 private:
-    void DoRequest(const std::string& url, const std::string& body, const std::string& auth_header,
-                   std::function<void(const std::string&, const std::string&)> callback);
-    std::string ExtractJsonFromSSE(const std::string& sse_response);
-    void ParseToolsList(const std::string& json);
+    bool ParseToolsList(const std::string& json);
 
     McpServerConfig config_;
     std::vector<McpToolDef> tools_;
     bool connected_ = false;
     std::string last_error_;
-    std::string session_id_;
     std::string main_url_;
 };
 

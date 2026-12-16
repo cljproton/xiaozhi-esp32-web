@@ -79,6 +79,8 @@ bool WebSocketControlServer::Start(int port) {
     config_.server_port = port;
     config_.max_open_sockets = 7;
     config_.max_uri_handlers = CONFIG_HTTPD_MAX_URI_HANDLERS;
+    // 默认 4KB：金融页的“测试连接”会在这个任务里做 TLS 握手，栈不够直接 panic
+    config_.stack_size = 16384;
     config_.ctrl_port = 32769;
 
     // WebSocket URI

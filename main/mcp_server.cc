@@ -1517,6 +1517,16 @@ void McpServer::AddTool(std::unique_ptr<McpTool> tool) {
     tools_.push_back(std::move(tool));
 }
 
+void McpServer::RemoveToolsWithPrefix(const std::string& prefix) {
+    size_t before = tools_.size();
+    tools_.erase(std::remove_if(tools_.begin(), tools_.end(),
+                                [&prefix](const auto& tool) {
+                                    return tool->name().rfind(prefix, 0) == 0;
+                                }),
+                 tools_.end());
+    ESP_LOGI(TAG, "Removed %u tools with prefix %s", (unsigned)(before - tools_.size()), prefix.c_str());
+}
+
 void McpServer::AddTool(const std::string& name, const std::string& description,
                         const PropertyList& properties, ToolCallback callback) {
     AddTool(std::make_unique<McpTool>(name, description, properties, std::move(callback)));

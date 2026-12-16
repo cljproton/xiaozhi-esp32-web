@@ -50,6 +50,9 @@ public:
     // 初始化：加载配置，创建客户端
     void Initialize(const std::string& api_key);
 
+    // 只记录 API Key，不发起连接。联网前（tcpip 未就绪）只能用这个。
+    void SetApiKey(const std::string& api_key) { api_key_ = api_key; }
+
     // 启用/禁用某个 MCP 服务
     void SetServerEnabled(const std::string& server_id, bool enabled);
 
