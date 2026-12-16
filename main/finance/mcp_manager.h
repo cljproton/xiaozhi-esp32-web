@@ -18,6 +18,26 @@ struct McpServerEntry {
     std::vector<std::string> allowed_tools;  // 允许的工具名（空=全部）
 };
 
+// 服务器连接状态
+struct ServerStatus {
+    bool connected = false;
+    std::string error;
+    std::vector<std::string> tools;
+    std::vector<std::string> enabled_tools;
+};
+
+// 工具测试结果
+struct ToolTestResult {
+    int code;              // 0=成功, 非0=失败
+    std::string message;   // 成功时为工具返回结果(JSON字符串)，失败时为错误信息
+};
+
+// 缓存配置
+struct CacheConfig {
+    int ticker_ttl_hours = 12;
+    int snapshot_ttl_seconds = 30;
+};
+
 // MCP 管理器：管理多个 MCP 连接，代理工具注册到本地 McpServer
 class McpManager {
 public:
@@ -39,6 +59,15 @@ public:
     // 获取所有服务器状态
     std::vector<McpServerEntry> GetServerConfigs() const;
 
+    // 获取指定服务器的工具列表
+    std::vector<std::string> GetServerTools(const std::string& server_id) const;
+
+    // 获取指定服务器的连接状态
+    ServerStatus GetServerStatus(const std::string& server_id) const;
+
+    // 测试工具调用（同步等待结果）
+    ToolTestResult TestTool(const std::string& tool_name, const std::string& arguments_json);
+
     // 刷新所有连接
     void RefreshAll();
 
@@ -49,6 +78,10 @@ public:
     // 获取 API Key
     const std::string& GetApiKey() const { return api_key_; }
 
+    // 缓存配置
+    void SetCacheConfig(const CacheConfig& config);
+    CacheConfig GetCacheConfig() const;
+
 private:
     McpServer& mcp_server_;
     std::string api_key_;
@@ -58,12 +91,17 @@ private:
     StatusCallback status_cb_;
     ToolsChangedCallback tools_changed_cb_;
 
+    // 缓存配置
+    CacheConfig cache_config_;
+
     void LoadDefaultConfigs();
     void LoadFromNVS();
     void SaveToNVS();
     void RegisterProxyTools(McpHttpClient* client, const McpServerEntry& config);
     void UnregisterProxyTools(const std::string& server_id);
     static std::string SanitizeToolName(const std::string& server_id, const std::string& tool_name);
+    // 解析代理工具名中的 server_id: finance_<server_id>_<tool>
+    static bool ParseProxyToolName(const std::string& proxy_name, std::string* out_server_id, std::string* out_tool_name);
 };
 
 }  // namespace finance

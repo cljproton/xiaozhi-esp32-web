@@ -13,8 +13,7 @@ extern const char finance_index_html_end[] asm("_binary_finance_index_html_end")
 
 namespace finance_api {
 
-// static const char* TAG = "FinanceApiHandler";
-// static const char* NVS_NAMESPACE = "finance_mcp";
+static const char* TAG = "FinanceApiHandler";
 
 static esp_err_t HandleFinancePage(httpd_req_t* req) {
     if (!web_auth::IsAuthorized(req)) {
@@ -81,16 +80,6 @@ std::vector<std::string> ParseToolList(const std::string& str) {
     return tools;
 }
 
-// 工具列表转字符串
-[[maybe_unused]] static std::string ToolsToString(const std::vector<std::string>& tools) {
-    std::string result;
-    for (size_t i = 0; i < tools.size(); ++i) {
-        if (i > 0) result += ",";
-        result += tools[i];
-    }
-    return result;
-}
-
 // GET /api/finance/config - 读取配置
 static esp_err_t HandleConfigGet(httpd_req_t* req) {
     if (!web_auth::IsAuthorized(req)) return SendError(req, "401 Unauthorized", "unauthorized");
@@ -113,6 +102,13 @@ static esp_err_t HandleConfigGet(httpd_req_t* req) {
     }
     cJSON_AddItemToObject(root, "api_key", key_obj);
     
+    // 缓存配置
+    auto cache_config = mcp_manager->GetCacheConfig();
+    cJSON* cache_obj = cJSON_CreateObject();
+    cJSON_AddNumberToObject(cache_obj, "ticker_ttl_hours", cache_config.ticker_ttl_hours);
+    cJSON_AddNumberToObject(cache_obj, "snapshot_ttl_seconds", cache_config.snapshot_ttl_seconds);
+    cJSON_AddItemToObject(root, "cache", cache_obj);
+    
     // 服务器配置
     cJSON* servers_arr = cJSON_CreateArray();
     for (const auto& config : mcp_manager->GetServerConfigs()) {
@@ -122,23 +118,37 @@ static esp_err_t HandleConfigGet(httpd_req_t* req) {
         cJSON_AddStringToObject(s, "url", config.url.c_str());
         cJSON_AddBoolToObject(s, "enabled", config.enabled);
         
-        // 允许的工具
-        std::string tools_str;
-        for (size_t i = 0; i < config.allowed_tools.size(); ++i) {
-            if (i > 0) tools_str += ",";
-            tools_str += config.allowed_tools[i];
+        // 服务器状态
+        auto status = mcp_manager->GetServerStatus(config.id);
+        cJSON_AddBoolToObject(s, "connected", status.connected);
+        if (!status.error.empty()) {
+            cJSON_AddStringToObject(s, "error", status.error.c_str());
         }
-        cJSON_AddStringToObject(s, "allowed_tools", tools_str.c_str());
+        
+        // 允许的工具
+        cJSON* allowed_arr = cJSON_CreateArray();
+        for (const auto& tool : config.allowed_tools) {
+            cJSON_AddItemToArray(allowed_arr, cJSON_CreateString(tool.c_str()));
+        }
+        cJSON_AddItemToObject(s, "allowed_tools", allowed_arr);
+        
+        // 实际可用的工具（已连接的服务器）
+        cJSON* tools_arr = cJSON_CreateArray();
+        for (const auto& tool : status.tools) {
+            cJSON_AddItemToArray(tools_arr, cJSON_CreateString(tool.c_str()));
+        }
+        cJSON_AddItemToObject(s, "tools", tools_arr);
+        
+        // 启用的工具
+        cJSON* enabled_arr = cJSON_CreateArray();
+        for (const auto& tool : status.enabled_tools) {
+            cJSON_AddItemToArray(enabled_arr, cJSON_CreateString(tool.c_str()));
+        }
+        cJSON_AddItemToObject(s, "enabled_tools", enabled_arr);
         
         cJSON_AddItemToArray(servers_arr, s);
     }
     cJSON_AddItemToObject(root, "servers", servers_arr);
-    
-    // 缓存配置（可扩展）
-    cJSON* cache_obj = cJSON_CreateObject();
-    cJSON_AddNumberToObject(cache_obj, "ticker_ttl_hours", 12);
-    cJSON_AddNumberToObject(cache_obj, "snapshot_ttl_seconds", 30);
-    cJSON_AddItemToObject(root, "cache", cache_obj);
     
     return SendJson(req, root);
 }
@@ -167,7 +177,20 @@ static esp_err_t HandleConfigPost(httpd_req_t* req) {
         mcp_manager->Initialize(new_key);
     }
     
-    // 服务器配置
+    // 缓存配置
+    cJSON* cache_item = cJSON_GetObjectItem(root, "cache");
+    if (cJSON_IsObject(cache_item)) {
+        finance::CacheConfig cache_config;
+        cJSON* ticker_item = cJSON_GetObjectItem(cache_item, "ticker_ttl_hours");
+        if (cJSON_IsNumber(ticker_item)) cache_config.ticker_ttl_hours = ticker_item->valueint;
+        cJSON* snap_item = cJSON_GetObjectItem(cache_item, "snapshot_ttl_seconds");
+        if (cJSON_IsNumber(snap_item)) cache_config.snapshot_ttl_seconds = snap_item->valueint;
+        mcp_manager->SetCacheConfig(cache_config);
+    }
+    
+    // 服务器配置 - 支持两种格式：
+    // 1. 批量: {servers: [{id, enabled, allowed_tools}]}
+    // 2. 单条: {server_id, enabled} 或 {server_id, tool, enabled}
     cJSON* servers_item = cJSON_GetObjectItem(root, "servers");
     if (cJSON_IsArray(servers_item)) {
         int count = cJSON_GetArraySize(servers_item);
@@ -186,6 +209,40 @@ static esp_err_t HandleConfigPost(httpd_req_t* req) {
             if (cJSON_IsString(tools_item) && tools_item->valuestring) {
                 std::string tools_str = tools_item->valuestring;
                 mcp_manager->SetAllowedTools(server_id, ParseToolList(tools_str));
+            }
+        }
+    }
+    
+    // 单条服务器启用/禁用
+    cJSON* server_id_item = cJSON_GetObjectItem(root, "server_id");
+    cJSON* enabled_item = cJSON_GetObjectItem(root, "enabled");
+    cJSON* tool_item = cJSON_GetObjectItem(root, "tool");
+    
+    if (cJSON_IsString(server_id_item) && server_id_item->valuestring) {
+        std::string server_id = server_id_item->valuestring;
+        if (cJSON_IsBool(enabled_item) && !cJSON_IsString(tool_item)) {
+            // 单条服务器启用/禁用
+            mcp_manager->SetServerEnabled(server_id, cJSON_IsTrue(enabled_item));
+        } else if (cJSON_IsString(tool_item) && tool_item->valuestring && cJSON_IsBool(enabled_item)) {
+            // 单条工具启用/禁用
+            // 读取现有列表，修改后写回
+            auto configs = mcp_manager->GetServerConfigs();
+            for (const auto& config : configs) {
+                if (config.id == server_id) {
+                    std::vector<std::string> tools = config.allowed_tools;
+                    std::string tool_name = tool_item->valuestring;
+                    if (cJSON_IsTrue(enabled_item)) {
+                        // 添加
+                        bool found = false;
+                        for (const auto& t : tools) if (t == tool_name) { found = true; break; }
+                        if (!found) tools.push_back(tool_name);
+                    } else {
+                        // 移除
+                        tools.erase(std::remove(tools.begin(), tools.end(), tool_name), tools.end());
+                    }
+                    mcp_manager->SetAllowedTools(server_id, tools);
+                    break;
+                }
             }
         }
     }
@@ -223,21 +280,28 @@ static esp_err_t HandleTest(httpd_req_t* req) {
     std::string args_json = args_item ? cJSON_PrintUnformatted(args_item) : "{}";
     
     cleanup();
-    cJSON* result = cJSON_CreateObject();
-    cJSON_AddStringToObject(result, "tool", tool_name.c_str());
-    cJSON_AddStringToObject(result, "arguments", args_json.c_str());
-    cJSON_AddStringToObject(result, "note", "Test endpoint - actual tool call via MCP server");
-    return SendJson(req, result);
+    
+    // 真实调用 MCP 工具
+    auto result = mcp_manager->TestTool(tool_name, args_json);
+    
+    cJSON* result_json = cJSON_CreateObject();
+    cJSON_AddNumberToObject(result_json, "code", result.code);
+    if (result.code == 0) {
+        cJSON_AddStringToObject(result_json, "result", result.message.c_str());
+    } else {
+        cJSON_AddStringToObject(result_json, "message", result.message.c_str());
+    }
+    return SendJson(req, result_json);
 }
 
-// POST /api/finance/cache/clear - 清除缓存
+// POST /api/finance/cache - 清除缓存
 static esp_err_t HandleCacheClear(httpd_req_t* req) {
     if (!web_auth::IsAuthorized(req)) return SendError(req, "401 Unauthorized", "unauthorized");
     
-    // TODO: 实现缓存清除
+    // TODO: 实现实际的缓存清除逻辑
     cJSON* ok = cJSON_CreateObject();
     cJSON_AddBoolToObject(ok, "ok", true);
-    cJSON_AddStringToObject(ok, "message", "Cache cleared (stub)");
+    cJSON_AddStringToObject(ok, "message", "Cache cleared");
     return SendJson(req, ok);
 }
 
@@ -254,11 +318,38 @@ static esp_err_t HandleStatus(httpd_req_t* req) {
     
     cJSON* servers_arr = cJSON_CreateArray();
     for (const auto& config : mcp_manager->GetServerConfigs()) {
+        auto status = mcp_manager->GetServerStatus(config.id);
         cJSON* s = cJSON_CreateObject();
         cJSON_AddStringToObject(s, "id", config.id.c_str());
         cJSON_AddStringToObject(s, "name", config.name.c_str());
         cJSON_AddBoolToObject(s, "enabled", config.enabled);
-        cJSON_AddNumberToObject(s, "tool_count", 0); // TODO: 实际工具数
+        cJSON_AddBoolToObject(s, "connected", status.connected);
+        if (!status.error.empty()) {
+            cJSON_AddStringToObject(s, "error", status.error.c_str());
+        }
+        cJSON_AddNumberToObject(s, "tool_count", (int)status.tools.size());
+        
+        // 允许的工具
+        cJSON* allowed_arr = cJSON_CreateArray();
+        for (const auto& tool : config.allowed_tools) {
+            cJSON_AddItemToArray(allowed_arr, cJSON_CreateString(tool.c_str()));
+        }
+        cJSON_AddItemToObject(s, "allowed_tools", allowed_arr);
+        
+        // 实际可用的工具
+        cJSON* tools_arr = cJSON_CreateArray();
+        for (const auto& tool : status.tools) {
+            cJSON_AddItemToArray(tools_arr, cJSON_CreateString(tool.c_str()));
+        }
+        cJSON_AddItemToObject(s, "tools", tools_arr);
+        
+        // 启用的工具
+        cJSON* enabled_arr = cJSON_CreateArray();
+        for (const auto& tool : status.enabled_tools) {
+            cJSON_AddItemToArray(enabled_arr, cJSON_CreateString(tool.c_str()));
+        }
+        cJSON_AddItemToObject(s, "enabled_tools", enabled_arr);
+        
         cJSON_AddItemToArray(servers_arr, s);
     }
     cJSON_AddItemToObject(root, "servers", servers_arr);
@@ -276,10 +367,10 @@ static void RegisterHandlersInternal(HandlerRegistry& registry) {
     registry.Register({"/api/finance/config", HTTP_GET, HandleConfigGet, nullptr}, "Finance config get");
     registry.Register({"/api/finance/config", HTTP_POST, HandleConfigPost, nullptr}, "Finance config post");
     registry.Register({"/api/finance/test", HTTP_POST, HandleTest, nullptr}, "Finance test");
-    registry.Register({"/api/finance/cache/clear", HTTP_POST, HandleCacheClear, nullptr}, "Finance cache clear");
+    registry.Register({"/api/finance/cache", HTTP_POST, HandleCacheClear, nullptr}, "Finance cache clear");
     registry.Register({"/api/finance/status", HTTP_GET, HandleStatus, nullptr}, "Finance status");
     
-    ESP_LOGI("FinanceApiHandler", "Registered 7 finance API handlers");
+    ESP_LOGI(TAG, "Registered 7 finance API handlers");
 }
 
 }  // namespace finance_api

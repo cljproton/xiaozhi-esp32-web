@@ -58,24 +58,31 @@ void McpHttpClient::CallTool(const std::string& tool_name, const std::string& ar
 
 void McpHttpClient::DoRequest(const std::string& url, const std::string& body, const std::string& auth_header,
                               std::function<void(const std::string&, const std::string&)> callback) {
+    ESP_LOGI(TAG, "[%s] DoRequest to %s", config_.name.c_str(), url.c_str());
+    
+    // Use smaller buffers to avoid stack/heap issues
     esp_http_client_config_t http_config = {};
     http_config.url = url.c_str();
     http_config.method = HTTP_METHOD_POST;
     http_config.timeout_ms = 30000;
     http_config.crt_bundle_attach = esp_crt_bundle_attach;
-    http_config.buffer_size = 16384;
-    http_config.buffer_size_tx = 4096;
+    http_config.buffer_size = 8192;
+    http_config.buffer_size_tx = 2048;
     http_config.skip_cert_common_name_check = true;
     http_config.disable_auto_redirect = true;
+    http_config.user_agent = "XiaoZhi-Finance/1.0";
     
     esp_http_client_handle_t client = esp_http_client_init(&http_config);
     if (!client) {
+        ESP_LOGE(TAG, "[%s] Failed to init HTTP client", config_.name.c_str());
         callback("", "Failed to init HTTP client");
         return;
     }
     
     esp_http_client_set_header(client, "Content-Type", "application/json");
     esp_http_client_set_header(client, "Accept", "application/json, text/event-stream");
+    // Prevent gzip compression to avoid crashes in gzip decoder
+    esp_http_client_set_header(client, "Accept-Encoding", "identity");
     
     // Set auth header if provided
     if (!auth_header.empty()) {
@@ -111,14 +118,15 @@ void McpHttpClient::DoRequest(const std::string& url, const std::string& body, c
     }
     
     std::string response;
-    constexpr size_t kMaxResponse = 64 * 1024;
-    char buffer[1024];
+    constexpr size_t kMaxResponse = 32 * 1024;
+    // Use dynamic allocation for buffer to avoid stack issues
+    std::vector<char> buffer(2048);
     int read;
-    while (response.size() < kMaxResponse && (read = esp_http_client_read(client, buffer, sizeof(buffer))) > 0) {
+    while (response.size() < kMaxResponse && (read = esp_http_client_read(client, buffer.data(), buffer.size())) > 0) {
         if (response.size() + read > kMaxResponse) {
             read = kMaxResponse - response.size();
         }
-        response.append(buffer, read);
+        response.append(buffer.data(), read);
     }
     
     esp_http_client_close(client);

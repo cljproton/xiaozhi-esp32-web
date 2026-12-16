@@ -301,8 +301,16 @@ async function renderFuyouToolsConfig() {
 }
 
 // 缓存与诊断
-document.getElementById('cache-ticker-ttl').onchange = () => showToast('缓存设置已修改（需后端支持）');
-document.getElementById('cache-snapshot-ttl').onchange = () => showToast('缓存设置已修改（需后端支持）');
+document.getElementById('cache-ticker-ttl').onchange = async () => {
+  const val = parseInt(document.getElementById('cache-ticker-ttl').value, 10);
+  const res = await api('/api/finance/config', {method:'POST', body:JSON.stringify({cache:{ticker_ttl_hours:val}})});
+  if (res?.ok) showToast('缓存设置已保存'); else showToast('保存失败');
+};
+document.getElementById('cache-snapshot-ttl').onchange = async () => {
+  const val = parseInt(document.getElementById('cache-snapshot-ttl').value, 10);
+  const res = await api('/api/finance/config', {method:'POST', body:JSON.stringify({cache:{snapshot_ttl_seconds:val}})});
+  if (res?.ok) showToast('缓存设置已保存'); else showToast('保存失败');
+};
 
 document.getElementById('btn-clear-cache').onclick = async () => {
   const res = await api('/api/finance/cache', {method:'POST'});

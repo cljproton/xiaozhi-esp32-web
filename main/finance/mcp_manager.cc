@@ -108,6 +108,9 @@ void McpManager::LoadFromNVS() {
             }
         }
     }
+    // 缓存配置
+    cache_config_.ticker_ttl_hours = settings.GetInt("cache_ticker_ttl", 12);
+    cache_config_.snapshot_ttl_seconds = settings.GetInt("cache_snapshot_ttl", 30);
 }
 
 void McpManager::SaveToNVS() {
@@ -124,6 +127,10 @@ void McpManager::SaveToNVS() {
         }
         settings.SetString(NvsKey(config.id, "tl"), allowed);
     }
+    
+    // 缓存配置
+    settings.SetInt("cache_ticker_ttl", cache_config_.ticker_ttl_hours);
+    settings.SetInt("cache_snapshot_ttl", cache_config_.snapshot_ttl_seconds);
 }
 
 void McpManager::Initialize(const std::string& api_key) {
@@ -303,6 +310,137 @@ void McpManager::RegisterProxyTools(McpHttpClient* client, const McpServerEntry&
 
 void McpManager::UnregisterProxyTools(const std::string& server_id) {
     ESP_LOGI(finance::TAG, "Tools for server %s should be hidden (restart recommended)", server_id.c_str());
+}
+
+std::vector<std::string> McpManager::GetServerTools(const std::string& server_id) const {
+    for (const auto& client : clients_) {
+        if (client->GetServerId() == server_id && client->IsConnected()) {
+            const auto& tools = client->GetTools();
+            std::vector<std::string> names;
+            names.reserve(tools.size());
+            for (const auto& t : tools) names.push_back(t.name);
+            return names;
+        }
+    }
+    return {};
+}
+
+finance::ServerStatus McpManager::GetServerStatus(const std::string& server_id) const {
+    finance::ServerStatus status;
+    for (const auto& client : clients_) {
+        if (client->GetServerId() == server_id) {
+            status.connected = client->IsConnected();
+            status.error = client->GetLastError();
+            if (client->IsConnected()) {
+                const auto& tools = client->GetTools();
+                status.tools.reserve(tools.size());
+                for (const auto& t : tools) status.tools.push_back(t.name);
+            }
+            // enabled_tools 从配置中读取
+            for (const auto& config : server_configs_) {
+                if (config.id == server_id) {
+                    status.enabled_tools = config.allowed_tools;
+                    break;
+                }
+            }
+            break;
+        }
+    }
+    return status;
+}
+
+finance::ToolTestResult McpManager::TestTool(const std::string& tool_name, const std::string& arguments_json) {
+    finance::ToolTestResult result;
+    // 查找对应的 client
+    std::string server_id, actual_tool;
+    if (!ParseProxyToolName(tool_name, &server_id, &actual_tool)) {
+        return {1, "Invalid tool name format: " + tool_name};
+    }
+
+    McpHttpClient* target_client = nullptr;
+    for (auto& client : clients_) {
+        if (client->GetServerId() == server_id && client->IsConnected()) {
+            target_client = client.get();
+            break;
+        }
+    }
+    if (!target_client) {
+        return {1, "Server not connected: " + server_id};
+    }
+
+    std::string tool_result, error;
+    bool done = false;
+    target_client->CallTool(actual_tool, arguments_json, [&tool_result, &error, &done](const std::string& r, const std::string& e) {
+        tool_result = r;
+        error = e;
+        done = true;
+    });
+
+    int timeout = 0;
+    while (!done && timeout < 300) {  // 30s 超时
+        vTaskDelay(pdMS_TO_TICKS(100));
+        timeout++;
+    }
+    if (!done) {
+        return {1, "MCP tool call timeout"};
+    }
+    if (!error.empty()) {
+        return {1, "MCP error: " + error};
+    }
+
+    // 解析 MCP 响应
+    cJSON* resp = cJSON_Parse(tool_result.c_str());
+    if (!resp) return {1, "Failed to parse MCP response"};
+
+    cJSON* resp_result = cJSON_GetObjectItem(resp, "result");
+    cJSON* resp_error = cJSON_GetObjectItem(resp, "error");
+
+    if (resp_error) {
+        std::string err_msg = "MCP tool error";
+        cJSON* msg = cJSON_GetObjectItem(resp_error, "message");
+        if (msg && cJSON_IsString(msg)) err_msg += ": " + std::string(msg->valuestring);
+        cJSON_Delete(resp);
+        return {1, err_msg};
+    }
+
+    if (resp_result) {
+        char* result_str = cJSON_PrintUnformatted(resp_result);
+        std::string ret = result_str ? result_str : "{}";
+        free(result_str);
+        cJSON_Delete(resp);
+        return {0, ret};
+    }
+
+    cJSON_Delete(resp);
+    return {1, "No result in MCP response"};
+}
+
+void McpManager::SetCacheConfig(const finance::CacheConfig& config) {
+    cache_config_ = config;
+    // 保存到 NVS
+    Settings settings(NVS_NAMESPACE, true);
+    settings.SetInt("cache_ticker_ttl", config.ticker_ttl_hours);
+    settings.SetInt("cache_snapshot_ttl", config.snapshot_ttl_seconds);
+}
+
+finance::CacheConfig McpManager::GetCacheConfig() const {
+    return cache_config_;
+}
+
+bool McpManager::ParseProxyToolName(const std::string& proxy_name, std::string* out_server_id, std::string* out_tool_name) {
+    // 格式: finance_<server_id>_<tool_name>
+    // server_id 可能包含连字符，如 a-share
+    static const std::string prefix = "finance_";
+    if (proxy_name.size() <= prefix.size() || proxy_name.substr(0, prefix.size()) != prefix) {
+        return false;
+    }
+    std::string rest = proxy_name.substr(prefix.size());
+    // 找到第一个下划线，前面是 server_id
+    size_t pos = rest.find('_');
+    if (pos == std::string::npos) return false;
+    *out_server_id = rest.substr(0, pos);
+    *out_tool_name = rest.substr(pos + 1);
+    return true;
 }
 
 }  // namespace finance
