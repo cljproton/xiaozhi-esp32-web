@@ -32,6 +32,8 @@ struct McpManager::CallJob {
     std::string result;
     std::string error;
 
+    bool reconnect_all = false;
+
     // 由 job_mutex_ 保护
     bool finished = false;
     bool abandoned = false;
@@ -84,7 +86,11 @@ void McpManager::WorkerTask(void* arg) {
         }
 
         if (job->kind == CallJob::Kind::kRefresh) {
-            self->RefreshAll();
+            self->refresh_pending_ = false;
+            bool reconnect_all = self->refresh_reconnect_all_.exchange(false) || job->reconnect_all;
+            self->RefreshAll(reconnect_all);
+            delete job;
+            continue;
         } else if (job->client) {
             // CallTool 内部同步完成，结果直接写回 job
             job->client->CallTool(job->tool, job->args,
@@ -301,7 +307,8 @@ void McpManager::Initialize(const std::string& api_key) {
         }
     }
 
-    StartRefresh();
+    // 换了 API Key，所有旧连接都失效
+    StartRefresh(true);
 }
 
 void McpManager::SetServerEnabled(const std::string& server_id, bool enabled) {
@@ -384,7 +391,7 @@ std::vector<McpServerEntry> McpManager::GetServerConfigs() const {
     return server_configs_;
 }
 
-void McpManager::StartRefresh() {
+void McpManager::StartRefresh(bool reconnect_all) {
     if (call_queue_ == nullptr) {
         ESP_LOGE(TAG, "MCP worker unavailable, refresh skipped");
         return;
@@ -397,15 +404,26 @@ void McpManager::StartRefresh() {
         }
     }
 
+    if (reconnect_all) {
+        refresh_reconnect_all_ = true;
+    }
+    // 已经有一次刷新在排队/执行，改配置的人只需要最后的状态
+    if (refresh_pending_.exchange(true)) {
+        return;
+    }
+
     auto* job = new CallJob();
     job->kind = CallJob::Kind::kRefresh;
+    job->reconnect_all = reconnect_all;
     if (xQueueSend(call_queue_, &job, pdMS_TO_TICKS(1000)) != pdTRUE) {
         ESP_LOGW(TAG, "Refresh queue full, dropped");
         delete job;
+        // 别让 pending 卡住，否则之后所有刷新都被当成重复请求丢掉
+        refresh_pending_ = false;
     }
 }
 
-void McpManager::RefreshAll() {
+void McpManager::RefreshAll(bool reconnect_all) {
     std::string api_key;
     std::vector<McpServerEntry> configs;
     {
@@ -418,23 +436,47 @@ void McpManager::RefreshAll() {
         return;
     }
 
-    for (const auto& config : configs) {
-        UnregisterProxyTools(config.id);
-    }
+    // 已经连上的客户端保留，除非换了 API Key 要全部重连
+    std::vector<std::shared_ptr<McpHttpClient>> existing;
     {
         std::lock_guard<std::mutex> lock(clients_mutex_);
-        clients_.clear();
+        existing.swap(clients_);
+    }
+    for (const auto& config : configs) {
+        UnregisterProxyTools(config.id);
     }
 
     for (const auto& config : configs) {
         if (!config.enabled)
             continue;
 
+        std::shared_ptr<McpHttpClient> reuse;
+        if (!reconnect_all) {
+            for (const auto& c : existing) {
+                if (c->GetServerId() == config.id && c->IsConnected()) {
+                    reuse = c;
+                    break;
+                }
+            }
+        }
+        if (reuse) {
+            RegisterProxyTools(reuse, config);
+            std::lock_guard<std::mutex> lock(clients_mutex_);
+            clients_.push_back(reuse);
+            ESP_LOGI(TAG, "[%s] reused existing connection", config.id.c_str());
+            continue;
+        }
+
         McpServerConfig client_config;
         client_config.name = config.id;
         client_config.url = config.url;
         client_config.api_key = api_key;
         client_config.enabled = true;
+
+        ESP_LOGI(TAG, "[%s] connecting: internal free %u KB (largest %u KB), PSRAM free %u KB",
+                 config.id.c_str(), (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+                 (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024),
+                 (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
 
         auto client = std::make_shared<McpHttpClient>(client_config);
         // ListTools 同步跑完，之后这个客户端的状态不再变化（只读），

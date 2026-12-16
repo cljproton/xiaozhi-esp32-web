@@ -76,8 +76,9 @@ public:
     // 测试工具调用（同步等待结果，有超时上限）
     ToolTestResult TestTool(const std::string& tool_name, const std::string& arguments_json);
 
-    // 后台重连所有服务（入队到常驻 worker，立即返回）
-    void StartRefresh();
+    // 后台重连服务（入队到常驻 worker，立即返回）。
+    // reconnect_all=false 时保留已连上的连接，只补连没连上的。
+    void StartRefresh(bool reconnect_all = false);
 
     // 设置回调
     void SetStatusCallback(StatusCallback cb) { status_cb_ = std::move(cb); }
@@ -109,13 +110,17 @@ private:
     mutable std::mutex clients_mutex_;
     mutable std::mutex tools_mutex_;
 
+    // 连续点击只跑一次刷新：排队等待的刷新没有意义
+    std::atomic<bool> refresh_pending_{false};
+    std::atomic<bool> refresh_reconnect_all_{false};
+
     QueueHandle_t call_queue_ = nullptr;
     SemaphoreHandle_t job_mutex_ = nullptr;
     TaskHandle_t worker_ = nullptr;
 
     void StartWorker();
     static void WorkerTask(void* arg);
-    void RefreshAll();
+    void RefreshAll(bool reconnect_all);
     // 把一次工具调用交给 worker 执行，调用方最多等 kCallTimeoutMs
     bool CallOnWorker(const std::shared_ptr<McpHttpClient>& client, const std::string& tool,
                       const std::string& args, std::string* out_result, std::string* out_error);

@@ -6,6 +6,7 @@
 #include <esp_http_client.h>
 #include <esp_crt_bundle.h>
 #include <algorithm>
+#include <cstring>
 #include <sstream>
 
 namespace finance {
@@ -14,6 +15,8 @@ static const char* TAG = "FinanceMcpClient";
 
 // 单次响应上限：tools/list 的 JSON 可能上千行，但再大也不该进内存。
 static constexpr size_t kMaxResponse = 64 * 1024;
+// 工具描述只留给 AI 看个大概；不截断的话几十个工具的描述会占掉十几 KB 内部 RAM
+static constexpr size_t kMaxDescriptionBytes = 320;
 
 McpHttpClient::McpHttpClient(const McpServerConfig& config) : config_(config) {
     main_url_ = config_.url;
@@ -173,7 +176,10 @@ bool McpHttpClient::ParseToolsList(const std::string& json) {
             cJSON* name_item = cJSON_GetObjectItem(tool, "name");
             if (cJSON_IsString(name_item)) def.name = name_item->valuestring;
             cJSON* desc_item = cJSON_GetObjectItem(tool, "description");
-            if (cJSON_IsString(desc_item)) def.description = desc_item->valuestring;
+            if (cJSON_IsString(desc_item) && desc_item->valuestring != nullptr) {
+                def.description.assign(desc_item->valuestring,
+                                       std::min(strlen(desc_item->valuestring), kMaxDescriptionBytes));
+            }
             if (!def.name.empty()) tools_.push_back(std::move(def));
         }
     } else {
