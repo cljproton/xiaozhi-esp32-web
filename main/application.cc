@@ -591,17 +591,12 @@ void Application::HandleNetworkConnectedEvent() {
         weather::Initialize("", nullptr);
     }
 
-    // 金融 MCP 走 HTTPS，必须等 tcpip 就绪且拿到 IP；刷新会阻塞十几秒，单独开任务跑。
+    // 金融 MCP 走 HTTPS，必须等 tcpip 就绪且拿到 IP；刷新由 McpManager 的常驻
+    // worker（PSRAM 栈）执行，这里只入队。
     static bool finance_mcp_started = false;
     if (!finance_mcp_started && finance_mcp_manager_) {
         finance_mcp_started = true;
-        // 栈放 PSRAM：内部 RAM 要留给音频/GMF 解码任务
-        xTaskCreateWithCaps(
-            [](void* arg) {
-                static_cast<Application*>(arg)->finance_mcp_manager_->RefreshAll();
-                vTaskDelete(nullptr);
-            },
-            "finance_mcp", 8192, this, 3, nullptr, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        finance_mcp_manager_->StartRefresh();
     }
 
     // Update the status bar immediately to show the network state

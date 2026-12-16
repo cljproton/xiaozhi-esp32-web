@@ -28,10 +28,10 @@ static bool PostJson(const std::string& url, const std::string& body, const std:
     esp_http_client_config_t http_config = {};
     http_config.url = url.c_str();
     http_config.method = HTTP_METHOD_POST;
-    http_config.timeout_ms = 30000;
+    http_config.timeout_ms = 10000;
     http_config.crt_bundle_attach = esp_crt_bundle_attach;
-    http_config.buffer_size = 8192;
-    http_config.buffer_size_tx = 2048;
+    http_config.buffer_size = 4096;
+    http_config.buffer_size_tx = 1024;
     http_config.user_agent = "XiaoZhi-Finance/1.0";
 
     esp_http_client_handle_t client = esp_http_client_init(&http_config);

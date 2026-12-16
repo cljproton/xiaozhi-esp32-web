@@ -243,6 +243,8 @@ public:
         cfg.out.user_ctx = this;
         cfg.task_prio = 6;
         cfg.task_stack = 6 * 1024;
+        // 栈放 PSRAM：内部 RAM 要留给 AFE/WakeNet 和 WiFi
+        cfg.task_stack_in_ext = true;
         // 解码任务固定 core 1，与 audio output 同核；core 0 留给 HTTP IO(TLS 握手)与 WiFi，
         // 避免 TLS 解密抢占解码/I2S 导致卡顿。
         cfg.task_core = 1;

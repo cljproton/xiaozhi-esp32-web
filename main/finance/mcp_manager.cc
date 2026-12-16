@@ -1,14 +1,12 @@
 #include "mcp_manager.h"
-#include "mcp_server.h"
-#include "settings.h"
+
+#include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <esp_random.h>
-#include <esp_heap_caps.h>
-#include <freertos/FreeRTOS.h>
 #include <freertos/idf_additions.h>
-#include <freertos/semphr.h>
+#include <freertos/task.h>
 #include <algorithm>
-#include <functional>
+#include "settings.h"
 
 namespace finance {
 
@@ -16,41 +14,149 @@ static const char* TAG = "FinanceMcpManager";
 static const char* NVS_NAMESPACE = "finance_mcp";
 
 namespace {
-
-struct OffStackJob {
-    std::function<void()> run;
-    SemaphoreHandle_t done;
-};
-
-void OffStackTask(void* arg) {
-    auto* job = static_cast<OffStackJob*>(arg);
-    job->run();
-    xSemaphoreGive(job->done);
-    vTaskDelete(nullptr);
-}
-
-// TLS 握手要 10KB 以上的栈，而 httpd 任务只有 4KB，内部 RAM 又要留给音频解码：
-// 把调用挪到 PSRAM 栈的临时任务上，调用方阻塞等它跑完。
-void RunOffStack(std::function<void()> run) {
-    OffStackJob job{std::move(run), xSemaphoreCreateBinary()};
-    if (xTaskCreateWithCaps(OffStackTask, "mcp_call", 16384, &job, 4, nullptr,
-                            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
-        xTaskCreate(OffStackTask, "mcp_call", 16384, &job, 4, nullptr);
-    }
-    xSemaphoreTake(job.done, portMAX_DELAY);
-    vSemaphoreDelete(job.done);
-}
-
+// TLS 握手要 10KB 以上的栈；常驻任务栈放 PSRAM，内部 RAM 留给音频/WiFi
+constexpr uint32_t kWorkerStack = 16384;
+// 单次调用等待上限，与 mcp_client 的 10s 网络超时配套
+constexpr int kCallTimeoutMs = 12000;
+constexpr int kQueueDepth = 4;
 }  // namespace
+
+// worker 执行的一项任务：调用工具，或整体重连
+struct McpManager::CallJob {
+    enum class Kind { kRefresh, kCall };
+
+    Kind kind = Kind::kCall;
+    std::shared_ptr<McpHttpClient> client;
+    std::string tool;
+    std::string args;
+    std::string result;
+    std::string error;
+
+    // 由 job_mutex_ 保护
+    bool finished = false;
+    bool abandoned = false;
+};
 
 McpManager::McpManager(McpServer& mcp_server) : mcp_server_(mcp_server) {
     LoadDefaultConfigs();
+    StartWorker();
 }
 
 McpManager::~McpManager() {
-    for (const auto& config : server_configs_) {
+    std::vector<McpServerEntry> configs;
+    {
+        std::lock_guard<std::mutex> lock(config_mutex_);
+        configs = server_configs_;
+    }
+    for (const auto& config : configs) {
         UnregisterProxyTools(config.id);
     }
+}
+
+void McpManager::StartWorker() {
+    call_queue_ = xQueueCreate(kQueueDepth, sizeof(CallJob*));
+    job_mutex_ = xSemaphoreCreateMutex();
+    if (call_queue_ == nullptr || job_mutex_ == nullptr) {
+        ESP_LOGE(TAG, "Failed to create MCP worker primitives");
+        return;
+    }
+    // 常驻任务：优先级低于音频解码（6），固定 core 0（网络核）
+    BaseType_t created =
+        xTaskCreatePinnedToCoreWithCaps(WorkerTask, "mcp_worker", kWorkerStack, this, 4, &worker_,
+                                        0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (created != pdPASS) {
+        ESP_LOGW(TAG, "PSRAM stack unavailable, falling back to internal RAM");
+        created =
+            xTaskCreatePinnedToCore(WorkerTask, "mcp_worker", kWorkerStack, this, 4, &worker_, 0);
+    }
+    if (created != pdPASS) {
+        ESP_LOGE(TAG, "Failed to create MCP worker task");
+        worker_ = nullptr;
+    }
+}
+
+void McpManager::WorkerTask(void* arg) {
+    auto* self = static_cast<McpManager*>(arg);
+    while (true) {
+        CallJob* job = nullptr;
+        if (xQueueReceive(self->call_queue_, &job, portMAX_DELAY) != pdTRUE || job == nullptr) {
+            break;
+        }
+
+        if (job->kind == CallJob::Kind::kRefresh) {
+            self->RefreshAll();
+        } else if (job->client) {
+            // CallTool 内部同步完成，结果直接写回 job
+            job->client->CallTool(job->tool, job->args,
+                                  [job](const std::string& result, const std::string& error) {
+                                      job->result = result;
+                                      job->error = error;
+                                  });
+        }
+
+        // 交接：谁最后看到 finished/abandoned，谁负责释放
+        xSemaphoreTake(self->job_mutex_, portMAX_DELAY);
+        job->finished = true;
+        bool release = job->abandoned;
+        xSemaphoreGive(self->job_mutex_);
+        if (release) {
+            delete job;
+        }
+    }
+    vTaskDelete(nullptr);
+}
+
+bool McpManager::CallOnWorker(const std::shared_ptr<McpHttpClient>& client, const std::string& tool,
+                              const std::string& args, std::string* out_result,
+                              std::string* out_error) {
+    if (!client) {
+        *out_error = "server not connected";
+        return false;
+    }
+    if (call_queue_ == nullptr || job_mutex_ == nullptr) {
+        *out_error = "MCP worker unavailable";
+        return false;
+    }
+
+    auto* job = new CallJob();
+    job->kind = CallJob::Kind::kCall;
+    job->client = client;
+    job->tool = tool;
+    job->args = args;
+
+    if (xQueueSend(call_queue_, &job, pdMS_TO_TICKS(2000)) != pdTRUE) {
+        delete job;
+        *out_error = "MCP busy, try again later";
+        return false;
+    }
+
+    const TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(kCallTimeoutMs);
+    bool finished = false;
+    while (xTaskGetTickCount() < deadline) {
+        xSemaphoreTake(job_mutex_, portMAX_DELAY);
+        finished = job->finished;
+        xSemaphoreGive(job_mutex_);
+        if (finished)
+            break;
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+
+    xSemaphoreTake(job_mutex_, portMAX_DELAY);
+    finished = job->finished;
+    // 超时且 worker 还没完成：交给 worker 释放，避免和进行中的请求抢这块内存
+    if (!finished)
+        job->abandoned = true;
+    xSemaphoreGive(job_mutex_);
+
+    if (!finished) {
+        *out_error = "MCP call timeout";
+        return false;
+    }
+
+    *out_result = job->result;
+    *out_error = job->error;
+    delete job;
+    return true;
 }
 
 void McpManager::LoadDefaultConfigs() {
@@ -81,41 +187,42 @@ void McpManager::LoadFromNVS() {
     Settings settings(NVS_NAMESPACE, false);
     // API Key 与 /api/finance/config 共用 finance 命名空间，避免两处各存一份
     api_key_ = Settings("finance", false).GetString("api_key", "");
-    
+
     // Migrate old NVS keys (longer than 15 chars) to new short keys
     Settings settings_rw(NVS_NAMESPACE, true);
     bool migrated = false;
-    
+
     for (auto& config : server_configs_) {
         // Read old keys if they exist, write to new keys
         std::string old_en = OldNvsKey(config.id, "enabled");
         std::string old_tl = OldNvsKey(config.id, "tools");
-        
+
         std::string new_en = NvsKey(config.id, "en");
         std::string new_tl = NvsKey(config.id, "tl");
-        
+
         // Check if old key exists and new key doesn't
         // Check if old key exists
         size_t len = 0;
         bool old_exists = false;
-        if (nvs_get_str(settings_rw.GetHandle(), old_en.c_str(), nullptr, &len) == ESP_OK && len > 0) {
+        if (nvs_get_str(settings_rw.GetHandle(), old_en.c_str(), nullptr, &len) == ESP_OK &&
+            len > 0) {
             old_exists = true;
         }
-        
+
         if (old_exists) {
             // Migrate enabled
             bool val = settings.GetBool(old_en, config.enabled);
             settings_rw.SetBool(new_en, val);
-            
+
             // Migrate tools
             std::string str_val = settings.GetString(old_tl, "");
             settings_rw.SetString(new_tl, str_val);
-            
+
             migrated = true;
             ESP_LOGI(TAG, "Migrated NVS keys for %s: old->new", config.id.c_str());
         }
     }
-    
+
     if (migrated) {
         // Clear old keys
         for (const auto& config : server_configs_) {
@@ -124,20 +231,23 @@ void McpManager::LoadFromNVS() {
         }
         ESP_LOGI(TAG, "NVS migration complete, old keys removed");
     }
-    
+
     // Now load using new short keys
     for (auto& config : server_configs_) {
         config.enabled = settings.GetBool(NvsKey(config.id, "en"), config.enabled);
-        
+
         std::string allowed = settings.GetString(NvsKey(config.id, "tl"), "");
         if (!allowed.empty()) {
             config.allowed_tools.clear();
             size_t start = 0;
             while (start < allowed.size()) {
                 size_t comma = allowed.find(',', start);
-                std::string tool = allowed.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
-                if (!tool.empty()) config.allowed_tools.push_back(tool);
-                if (comma == std::string::npos) break;
+                std::string tool = allowed.substr(
+                    start, comma == std::string::npos ? std::string::npos : comma - start);
+                if (!tool.empty())
+                    config.allowed_tools.push_back(tool);
+                if (comma == std::string::npos)
+                    break;
                 start = comma + 1;
             }
         }
@@ -149,124 +259,215 @@ void McpManager::LoadFromNVS() {
 
 void McpManager::SaveToNVS() {
     Settings settings(NVS_NAMESPACE, true);
-    
-    for (const auto& config : server_configs_) {
+
+    std::vector<McpServerEntry> configs;
+    {
+        std::lock_guard<std::mutex> lock(config_mutex_);
+        configs = server_configs_;
+    }
+
+    for (const auto& config : configs) {
         settings.SetBool(NvsKey(config.id, "en"), config.enabled);
-        
+
         std::string allowed;
         for (size_t i = 0; i < config.allowed_tools.size(); ++i) {
-            if (i > 0) allowed += ",";
+            if (i > 0)
+                allowed += ",";
             allowed += config.allowed_tools[i];
         }
         settings.SetString(NvsKey(config.id, "tl"), allowed);
     }
-    
+
     // 缓存配置
     settings.SetInt("cache_tick_ttl", cache_config_.ticker_ttl_hours);
     settings.SetInt("cache_snap_ttl", cache_config_.snapshot_ttl_seconds);
 }
 
+void McpManager::SetApiKey(const std::string& api_key) {
+    std::lock_guard<std::mutex> lock(config_mutex_);
+    api_key_ = api_key;
+}
+
 void McpManager::Initialize(const std::string& api_key) {
     if (!api_key.empty()) {
-        api_key_ = api_key;
-    }
-    
-    if (api_key_.empty()) {
-        ESP_LOGW(TAG, "No API key configured, MCP clients will not connect");
-        return;
+        SetApiKey(api_key);
     }
 
-    RunOffStack([this] { RefreshAll(); });
+    {
+        std::lock_guard<std::mutex> lock(config_mutex_);
+        if (api_key_.empty()) {
+            ESP_LOGW(TAG, "No API key configured, MCP clients will not connect");
+            return;
+        }
+    }
+
+    StartRefresh();
 }
 
 void McpManager::SetServerEnabled(const std::string& server_id, bool enabled) {
-    for (auto& config : server_configs_) {
-        if (config.id == server_id) {
-            bool was_enabled = config.enabled;
+    enum class Action { kNone, kUnregister, kRefresh } action = Action::kNone;
+    bool found = false;
+    {
+        std::lock_guard<std::mutex> lock(config_mutex_);
+        for (auto& config : server_configs_) {
+            if (config.id != server_id)
+                continue;
+            found = true;
+            if (config.enabled == enabled)
+                break;
             config.enabled = enabled;
-            
-            if (enabled && !was_enabled) {
-                if (api_key_.empty()) {
-                    ESP_LOGW(TAG, "Cannot enable %s: no API key", server_id.c_str());
-                    config.enabled = false;
-                    return;
-                }
-                RunOffStack([this] { RefreshAll(); });
-            } else if (!enabled && was_enabled) {
-                UnregisterProxyTools(server_id);
+            if (!enabled) {
+                action = Action::kUnregister;
+            } else if (api_key_.empty()) {
+                ESP_LOGW(TAG, "Cannot enable %s: no API key", server_id.c_str());
+                config.enabled = false;
+            } else {
+                action = Action::kRefresh;
             }
-            
-            SaveToNVS();
-            return;
+            break;
         }
+    }
+    if (!found)
+        return;
+
+    if (action == Action::kUnregister) {
+        UnregisterProxyTools(server_id);
+    }
+    SaveToNVS();
+    if (action == Action::kRefresh) {
+        StartRefresh();
     }
 }
 
-void McpManager::SetAllowedTools(const std::string& server_id, const std::vector<std::string>& tools) {
-    for (auto& config : server_configs_) {
-        if (config.id == server_id) {
+void McpManager::SetAllowedTools(const std::string& server_id,
+                                 const std::vector<std::string>& tools) {
+    McpServerEntry entry;
+    bool found = false;
+    {
+        std::lock_guard<std::mutex> lock(config_mutex_);
+        for (auto& config : server_configs_) {
+            if (config.id != server_id)
+                continue;
             config.allowed_tools = tools;
-            SaveToNVS();
-            UnregisterProxyTools(server_id);
-            for (auto& client : clients_) {
-                if (client->GetServerId() == server_id && client->IsConnected()) {
-                    RegisterProxyTools(client.get(), config);
-                    break;
-                }
-            }
-            if (tools_changed_cb_) tools_changed_cb_();
-            return;
+            entry = config;
+            found = true;
+            break;
         }
     }
+    if (!found)
+        return;
+
+    SaveToNVS();
+
+    std::shared_ptr<McpHttpClient> client;
+    {
+        std::lock_guard<std::mutex> lock(clients_mutex_);
+        for (const auto& c : clients_) {
+            if (c->GetServerId() == server_id && c->IsConnected()) {
+                client = c;
+                break;
+            }
+        }
+    }
+
+    // 重新注册前先摘掉旧工具（回调里持有客户端指针）
+    UnregisterProxyTools(server_id);
+    if (client) {
+        RegisterProxyTools(client, entry);
+    }
+    if (tools_changed_cb_)
+        tools_changed_cb_();
 }
 
 std::vector<McpServerEntry> McpManager::GetServerConfigs() const {
+    std::lock_guard<std::mutex> lock(config_mutex_);
     return server_configs_;
 }
 
+void McpManager::StartRefresh() {
+    if (call_queue_ == nullptr) {
+        ESP_LOGE(TAG, "MCP worker unavailable, refresh skipped");
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(config_mutex_);
+        if (api_key_.empty()) {
+            ESP_LOGW(TAG, "No API key configured, skipping refresh");
+            return;
+        }
+    }
+
+    auto* job = new CallJob();
+    job->kind = CallJob::Kind::kRefresh;
+    if (xQueueSend(call_queue_, &job, pdMS_TO_TICKS(1000)) != pdTRUE) {
+        ESP_LOGW(TAG, "Refresh queue full, dropped");
+        delete job;
+    }
+}
+
 void McpManager::RefreshAll() {
-    if (api_key_.empty()) {
+    std::string api_key;
+    std::vector<McpServerEntry> configs;
+    {
+        std::lock_guard<std::mutex> lock(config_mutex_);
+        api_key = api_key_;
+        configs = server_configs_;
+    }
+    if (api_key.empty()) {
         ESP_LOGW(TAG, "No API key configured, skipping refresh");
         return;
     }
-    
-    for (const auto& config : server_configs_) {
+
+    for (const auto& config : configs) {
         UnregisterProxyTools(config.id);
     }
-    clients_.clear();
-    
-    for (const auto& config : server_configs_) {
-        if (!config.enabled) continue;
-        
-        finance::McpServerConfig client_config;
+    {
+        std::lock_guard<std::mutex> lock(clients_mutex_);
+        clients_.clear();
+    }
+
+    for (const auto& config : configs) {
+        if (!config.enabled)
+            continue;
+
+        McpServerConfig client_config;
         client_config.name = config.id;
         client_config.url = config.url;
-        client_config.api_key = api_key_;
+        client_config.api_key = api_key;
         client_config.enabled = true;
-        
-        auto client = std::make_unique<McpHttpClient>(client_config);
-        auto* client_ptr = client.get();
-        
-        client->ListTools([this, config, client_ptr](const std::vector<McpToolDef>& tools, const std::string& error) {
+
+        auto client = std::make_shared<McpHttpClient>(client_config);
+        // ListTools 同步跑完，之后这个客户端的状态不再变化（只读），
+        // 所以可以放心地再发布到 clients_，其它任务读取时不会撞上写。
+        client->ListTools([this, config, client](const std::vector<McpToolDef>&,
+                                                 const std::string& error) {
             if (!error.empty()) {
                 ESP_LOGE(TAG, "[%s] Failed to list tools: %s", config.id.c_str(), error.c_str());
-                if (status_cb_) status_cb_(config.id, false, error);
+                if (status_cb_)
+                    status_cb_(config.id, false, error);
                 return;
             }
-            RegisterProxyTools(client_ptr, config);
-            if (status_cb_) status_cb_(config.id, true, "");
-            if (tools_changed_cb_) tools_changed_cb_();
+            RegisterProxyTools(client, config);
+            if (status_cb_)
+                status_cb_(config.id, true, "");
+            if (tools_changed_cb_)
+                tools_changed_cb_();
         });
-        clients_.push_back(std::move(client));
+
+        std::lock_guard<std::mutex> lock(clients_mutex_);
+        clients_.push_back(client);
     }
 }
 
-std::string McpManager::SanitizeToolName(const std::string& server_id, const std::string& tool_name) {
+std::string McpManager::SanitizeToolName(const std::string& server_id,
+                                         const std::string& tool_name) {
     return "finance_" + server_id + "_" + tool_name;
 }
 
-void McpManager::RegisterProxyTools(McpHttpClient* client, const McpServerEntry& config) {
-    if (!client || !client->IsConnected()) return;
+void McpManager::RegisterProxyTools(const std::shared_ptr<McpHttpClient>& client,
+                                    const McpServerEntry& config) {
+    if (!client || !client->IsConnected())
+        return;
 
     // 只注册白名单里的工具：云端 MCP 只接受 32 个工具，把上百个代理工具全塞进去
     // 会被截断并在设备上弹“工具数量已达上限”。空白名单 = 一个都不注册。
@@ -274,6 +475,8 @@ void McpManager::RegisterProxyTools(McpHttpClient* client, const McpServerEntry&
         ESP_LOGI(TAG, "[%s] no whitelisted tools, nothing registered", config.id.c_str());
         return;
     }
+
+    std::lock_guard<std::mutex> lock(tools_mutex_);
 
     const auto& tools = client->GetTools();
     for (const auto& tool_def : tools) {
@@ -284,41 +487,36 @@ void McpManager::RegisterProxyTools(McpHttpClient* client, const McpServerEntry&
                 break;
             }
         }
-        if (!allowed) continue;
-        
-        std::string proxy_name = SanitizeToolName(config.id, tool_def.name);
-        
-        auto callback = [client, tool_name = tool_def.name, proxy_name](const PropertyList& args) -> ToolResult {
-            std::string args_json = args.to_json();
-            
+        if (!allowed)
+            continue;
+
+        // 捕获 shared_ptr：即使服务被禁用/重连，进行中的调用也不会踩到已释放的客户端
+        auto callback = [this, client,
+                         tool_name = tool_def.name](const PropertyList& args) -> ToolResult {
             std::string result;
             std::string error;
-            // 调用方可能是 MQTT/httpd 任务，栈都不够 TLS 握手
-            RunOffStack([&] {
-                client->CallTool(tool_name, args_json,
-                                 [&result, &error](const std::string& r, const std::string& e) {
-                                     result = r;
-                                     error = e;
-                                 });
-            });
+            // 调用方可能是 MQTT/httpd 任务，栈不够 TLS 握手
+            CallOnWorker(client, tool_name, args.to_json(), &result, &error);
             if (!error.empty()) {
                 return std::unexpected("MCP error: " + error);
             }
-            
+
             cJSON* resp = cJSON_Parse(result.c_str());
-            if (!resp) return std::unexpected("Failed to parse MCP response");
-            
+            if (!resp)
+                return std::unexpected("Failed to parse MCP response");
+
             cJSON* resp_result = cJSON_GetObjectItem(resp, "result");
             cJSON* resp_error = cJSON_GetObjectItem(resp, "error");
-            
+
             if (resp_error) {
                 std::string err_msg = "MCP tool error";
                 cJSON* msg = cJSON_GetObjectItem(resp_error, "message");
-                if (msg && cJSON_IsString(msg)) err_msg += ": " + std::string(msg->valuestring);
+                if (msg && cJSON_IsString(msg))
+                    err_msg += ": " + std::string(msg->valuestring);
                 cJSON_Delete(resp);
                 return std::unexpected(err_msg);
             }
-            
+
             if (resp_result) {
                 char* result_str = cJSON_PrintUnformatted(resp_result);
                 std::string ret = result_str ? result_str : "{}";
@@ -326,60 +524,84 @@ void McpManager::RegisterProxyTools(McpHttpClient* client, const McpServerEntry&
                 cJSON_Delete(resp);
                 return ret;
             }
-            
+
             cJSON_Delete(resp);
             return std::unexpected("No result in MCP response");
         };
-        
+
         PropertyList props;
-        mcp_server_.AddTool(proxy_name, tool_def.description, props, callback);
-        ESP_LOGD(TAG, "Registered proxy tool: %s", proxy_name.c_str());
+        mcp_server_.AddTool(SanitizeToolName(config.id, tool_def.name), tool_def.description, props,
+                            callback);
+        ESP_LOGD(TAG, "Registered proxy tool: %s", tool_def.name.c_str());
     }
 }
 
 void McpManager::UnregisterProxyTools(const std::string& server_id) {
-    // 代理工具的回调捕获了 McpHttpClient 裸指针，必须先摘掉工具再销毁客户端
+    // 代理工具的回调捕获了客户端，先摘掉工具再销毁客户端
+    std::lock_guard<std::mutex> lock(tools_mutex_);
     mcp_server_.RemoveToolsWithPrefix("finance_" + server_id + "_");
 }
 
 std::vector<std::string> McpManager::GetServerTools(const std::string& server_id) const {
-    for (const auto& client : clients_) {
-        if (client->GetServerId() == server_id && client->IsConnected()) {
-            const auto& tools = client->GetTools();
-            std::vector<std::string> names;
-            names.reserve(tools.size());
-            for (const auto& t : tools) names.push_back(t.name);
-            return names;
+    std::shared_ptr<McpHttpClient> client;
+    {
+        std::lock_guard<std::mutex> lock(clients_mutex_);
+        for (const auto& c : clients_) {
+            if (c->GetServerId() == server_id) {
+                client = c;
+                break;
+            }
         }
     }
-    return {};
+    if (!client || !client->IsConnected())
+        return {};
+
+    const auto& tools = client->GetTools();
+    std::vector<std::string> names;
+    names.reserve(tools.size());
+    for (const auto& t : tools)
+        names.push_back(t.name);
+    return names;
 }
 
 finance::ServerStatus McpManager::GetServerStatus(const std::string& server_id) const {
     finance::ServerStatus status;
-    for (const auto& client : clients_) {
-        if (client->GetServerId() == server_id) {
-            status.connected = client->IsConnected();
-            status.error = client->GetLastError();
-            if (client->IsConnected()) {
-                const auto& tools = client->GetTools();
-                status.tools.reserve(tools.size());
-                for (const auto& t : tools) status.tools.push_back(t.name);
-            }
-            // enabled_tools 从配置中读取
-            for (const auto& config : server_configs_) {
-                if (config.id == server_id) {
-                    status.enabled_tools = config.allowed_tools;
+    {
+        std::shared_ptr<McpHttpClient> client;
+        {
+            std::lock_guard<std::mutex> lock(clients_mutex_);
+            for (const auto& c : clients_) {
+                if (c->GetServerId() == server_id) {
+                    client = c;
                     break;
                 }
             }
-            break;
+        }
+        if (client) {
+            status.connected = client->IsConnected();
+            status.error = client->GetLastError();
+            if (status.connected) {
+                const auto& tools = client->GetTools();
+                status.tools.reserve(tools.size());
+                for (const auto& t : tools)
+                    status.tools.push_back(t.name);
+            }
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(config_mutex_);
+        for (const auto& config : server_configs_) {
+            if (config.id == server_id) {
+                status.enabled_tools = config.allowed_tools;
+                break;
+            }
         }
     }
     return status;
 }
 
-finance::ToolTestResult McpManager::TestTool(const std::string& tool_name, const std::string& arguments_json) {
+finance::ToolTestResult McpManager::TestTool(const std::string& tool_name,
+                                             const std::string& arguments_json) {
     finance::ToolTestResult result;
     // 查找对应的 client
     std::string server_id, actual_tool;
@@ -387,11 +609,14 @@ finance::ToolTestResult McpManager::TestTool(const std::string& tool_name, const
         return {1, "Invalid tool name format: " + tool_name};
     }
 
-    McpHttpClient* target_client = nullptr;
-    for (auto& client : clients_) {
-        if (client->GetServerId() == server_id && client->IsConnected()) {
-            target_client = client.get();
-            break;
+    std::shared_ptr<McpHttpClient> target_client;
+    {
+        std::lock_guard<std::mutex> lock(clients_mutex_);
+        for (const auto& client : clients_) {
+            if (client->GetServerId() == server_id && client->IsConnected()) {
+                target_client = client;
+                break;
+            }
         }
     }
     if (!target_client) {
@@ -399,20 +624,15 @@ finance::ToolTestResult McpManager::TestTool(const std::string& tool_name, const
     }
 
     std::string tool_result, error;
-    RunOffStack([&] {
-        target_client->CallTool(actual_tool, arguments_json,
-                                [&tool_result, &error](const std::string& r, const std::string& e) {
-                                    tool_result = r;
-                                    error = e;
-                                });
-    });
+    CallOnWorker(target_client, actual_tool, arguments_json, &tool_result, &error);
     if (!error.empty()) {
         return {1, "MCP error: " + error};
     }
 
     // 解析 MCP 响应
     cJSON* resp = cJSON_Parse(tool_result.c_str());
-    if (!resp) return {1, "Failed to parse MCP response"};
+    if (!resp)
+        return {1, "Failed to parse MCP response"};
 
     cJSON* resp_result = cJSON_GetObjectItem(resp, "result");
     cJSON* resp_error = cJSON_GetObjectItem(resp, "error");
@@ -420,7 +640,8 @@ finance::ToolTestResult McpManager::TestTool(const std::string& tool_name, const
     if (resp_error) {
         std::string err_msg = "MCP tool error";
         cJSON* msg = cJSON_GetObjectItem(resp_error, "message");
-        if (msg && cJSON_IsString(msg)) err_msg += ": " + std::string(msg->valuestring);
+        if (msg && cJSON_IsString(msg))
+            err_msg += ": " + std::string(msg->valuestring);
         cJSON_Delete(resp);
         return {1, err_msg};
     }
@@ -445,11 +666,10 @@ void McpManager::SetCacheConfig(const finance::CacheConfig& config) {
     settings.SetInt("cache_snap_ttl", config.snapshot_ttl_seconds);
 }
 
-finance::CacheConfig McpManager::GetCacheConfig() const {
-    return cache_config_;
-}
+finance::CacheConfig McpManager::GetCacheConfig() const { return cache_config_; }
 
-bool McpManager::ParseProxyToolName(const std::string& proxy_name, std::string* out_server_id, std::string* out_tool_name) {
+bool McpManager::ParseProxyToolName(const std::string& proxy_name, std::string* out_server_id,
+                                    std::string* out_tool_name) {
     // 格式: finance_<server_id>_<tool_name>
     // server_id 可能包含连字符，如 a-share
     static const std::string prefix = "finance_";
@@ -459,7 +679,8 @@ bool McpManager::ParseProxyToolName(const std::string& proxy_name, std::string* 
     std::string rest = proxy_name.substr(prefix.size());
     // 找到第一个下划线，前面是 server_id
     size_t pos = rest.find('_');
-    if (pos == std::string::npos) return false;
+    if (pos == std::string::npos)
+        return false;
     *out_server_id = rest.substr(0, pos);
     *out_tool_name = rest.substr(pos + 1);
     return true;
