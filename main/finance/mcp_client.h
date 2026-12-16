@@ -9,7 +9,6 @@ namespace finance {
 struct McpToolDef {
     std::string name;
     std::string description;
-    std::string input_schema;
 };
 
 struct McpServerConfig {

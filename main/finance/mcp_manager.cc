@@ -3,12 +3,45 @@
 #include "settings.h"
 #include <esp_log.h>
 #include <esp_random.h>
+#include <esp_heap_caps.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/idf_additions.h>
+#include <freertos/semphr.h>
 #include <algorithm>
+#include <functional>
 
 namespace finance {
 
 static const char* TAG = "FinanceMcpManager";
 static const char* NVS_NAMESPACE = "finance_mcp";
+
+namespace {
+
+struct OffStackJob {
+    std::function<void()> run;
+    SemaphoreHandle_t done;
+};
+
+void OffStackTask(void* arg) {
+    auto* job = static_cast<OffStackJob*>(arg);
+    job->run();
+    xSemaphoreGive(job->done);
+    vTaskDelete(nullptr);
+}
+
+// TLS 握手要 10KB 以上的栈，而 httpd 任务只有 4KB，内部 RAM 又要留给音频解码：
+// 把调用挪到 PSRAM 栈的临时任务上，调用方阻塞等它跑完。
+void RunOffStack(std::function<void()> run) {
+    OffStackJob job{std::move(run), xSemaphoreCreateBinary()};
+    if (xTaskCreateWithCaps(OffStackTask, "mcp_call", 16384, &job, 4, nullptr,
+                            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+        xTaskCreate(OffStackTask, "mcp_call", 16384, &job, 4, nullptr);
+    }
+    xSemaphoreTake(job.done, portMAX_DELAY);
+    vSemaphoreDelete(job.done);
+}
+
+}  // namespace
 
 McpManager::McpManager(McpServer& mcp_server) : mcp_server_(mcp_server) {
     LoadDefaultConfigs();
@@ -142,8 +175,8 @@ void McpManager::Initialize(const std::string& api_key) {
         ESP_LOGW(TAG, "No API key configured, MCP clients will not connect");
         return;
     }
-    
-    RefreshAll();
+
+    RunOffStack([this] { RefreshAll(); });
 }
 
 void McpManager::SetServerEnabled(const std::string& server_id, bool enabled) {
@@ -158,7 +191,7 @@ void McpManager::SetServerEnabled(const std::string& server_id, bool enabled) {
                     config.enabled = false;
                     return;
                 }
-                RefreshAll();
+                RunOffStack([this] { RefreshAll(); });
             } else if (!enabled && was_enabled) {
                 UnregisterProxyTools(server_id);
             }
@@ -260,23 +293,14 @@ void McpManager::RegisterProxyTools(McpHttpClient* client, const McpServerEntry&
             
             std::string result;
             std::string error;
-            bool done = false;
-            
-            client->CallTool(tool_name, args_json, [&result, &error, &done](const std::string& r, const std::string& e) {
-                result = r;
-                error = e;
-                done = true;
+            // 调用方可能是 MQTT/httpd 任务，栈都不够 TLS 握手
+            RunOffStack([&] {
+                client->CallTool(tool_name, args_json,
+                                 [&result, &error](const std::string& r, const std::string& e) {
+                                     result = r;
+                                     error = e;
+                                 });
             });
-            
-            int timeout = 0;
-            while (!done && timeout < 300) {
-                vTaskDelay(pdMS_TO_TICKS(100));
-                timeout++;
-            }
-            
-            if (!done) {
-                return std::unexpected("MCP tool call timeout");
-            }
             if (!error.empty()) {
                 return std::unexpected("MCP error: " + error);
             }
@@ -375,21 +399,13 @@ finance::ToolTestResult McpManager::TestTool(const std::string& tool_name, const
     }
 
     std::string tool_result, error;
-    bool done = false;
-    target_client->CallTool(actual_tool, arguments_json, [&tool_result, &error, &done](const std::string& r, const std::string& e) {
-        tool_result = r;
-        error = e;
-        done = true;
+    RunOffStack([&] {
+        target_client->CallTool(actual_tool, arguments_json,
+                                [&tool_result, &error](const std::string& r, const std::string& e) {
+                                    tool_result = r;
+                                    error = e;
+                                });
     });
-
-    int timeout = 0;
-    while (!done && timeout < 300) {  // 30s 超时
-        vTaskDelay(pdMS_TO_TICKS(100));
-        timeout++;
-    }
-    if (!done) {
-        return {1, "MCP tool call timeout"};
-    }
     if (!error.empty()) {
         return {1, "MCP error: " + error};
     }

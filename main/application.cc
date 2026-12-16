@@ -595,12 +595,13 @@ void Application::HandleNetworkConnectedEvent() {
     static bool finance_mcp_started = false;
     if (!finance_mcp_started && finance_mcp_manager_) {
         finance_mcp_started = true;
-        xTaskCreate(
+        // 栈放 PSRAM：内部 RAM 要留给音频/GMF 解码任务
+        xTaskCreateWithCaps(
             [](void* arg) {
                 static_cast<Application*>(arg)->finance_mcp_manager_->RefreshAll();
                 vTaskDelete(nullptr);
             },
-            "finance_mcp", 8192, this, 3, nullptr);
+            "finance_mcp", 8192, this, 3, nullptr, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     }
 
     // Update the status bar immediately to show the network state

@@ -174,14 +174,6 @@ bool McpHttpClient::ParseToolsList(const std::string& json) {
             if (cJSON_IsString(name_item)) def.name = name_item->valuestring;
             cJSON* desc_item = cJSON_GetObjectItem(tool, "description");
             if (cJSON_IsString(desc_item)) def.description = desc_item->valuestring;
-            cJSON* schema_item = cJSON_GetObjectItem(tool, "inputSchema");
-            if (schema_item) {
-                char* schema_str = cJSON_PrintUnformatted(schema_item);
-                if (schema_str) {
-                    def.input_schema = schema_str;
-                    free(schema_str);
-                }
-            }
             if (!def.name.empty()) tools_.push_back(std::move(def));
         }
     } else {
