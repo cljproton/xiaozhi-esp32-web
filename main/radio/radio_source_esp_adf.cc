@@ -296,6 +296,12 @@ public:
                     }
                 }
                 if (msg->event_id == HTTP_STREAM_PRE_REQUEST) {
+                    // 请求前强制要求明文传输，避免 CDN 误返回 gzip 导致 vendor gzip 解压器报错
+                    if (msg->http_client && self->is_hls_) {
+                        esp_http_client_set_header(
+                            static_cast<esp_http_client_handle_t>(msg->http_client),
+                            "Accept-Encoding", "identity");
+                    }
                     std::string url;
                     {
                         std::lock_guard<std::mutex> lock(self->url_mutex_);
