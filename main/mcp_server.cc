@@ -14,34 +14,35 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <future>
 #include <iterator>
 #include <optional>
 #include <random>
 #include <string_view>
-#include <future>
 
 #include "application.h"
-#include "playback_scheduler.h"
 #include "board.h"
 #include "display.h"
 #include "lvgl_image.h"
 #include "lvgl_theme.h"
+#include "playback_scheduler.h"
 #include "settings.h"
 #if CONFIG_USE_RADIO
-#include "radio/radio_factory.h"
 #include "radio/radio_api_handler.h"
+#include "radio/radio_factory.h"
 #include "radio/radio_source.h"
 #endif
-#include "weather/weather_service.h"
 #include "ebook/ebook_player.h"
 #include "handlers/ebook_api_handler.h"
 #include "settings.h"
+#include "weather/weather_service.h"
 
 #define TAG "MCP"
 
 // 将 PlaybackResult 转换为 MCP ToolResult
 static ToolResult ToToolResult(const PlaybackResult& r) {
-    if (r.success) return true;
+    if (r.success)
+        return true;
     return std::unexpected(r.error.empty() ? "Playback failed" : r.error);
 }
 
@@ -100,13 +101,13 @@ void McpServer::AddCommonTools() {
 
     // Sleep mode tools
     AddTool("self.sleep.get_status",
-            "Get the current sleep mode configuration including enabled state, daily shutdown time, and idle shutdown minutes.",
-            PropertyList(),
-            [](const PropertyList& properties) -> ReturnValue {
+            "Get the current sleep mode configuration including enabled state, daily shutdown "
+            "time, and idle shutdown minutes.",
+            PropertyList(), [](const PropertyList& properties) -> ReturnValue {
                 Settings settings("wifi", false);
                 bool sleep_mode = settings.GetBool("sleep_mode", true);
                 int sleep_off_min = settings.GetInt("sleep_off_min", 0);  // 0 = disabled (default)
-                int sleep_off_at = settings.GetInt("sleep_off_at", -1);  // minutes from midnight
+                int sleep_off_at = settings.GetInt("sleep_off_at", -1);   // minutes from midnight
                 Settings wns("weather", false);
                 std::string city = wns.GetString("city", "");
                 cJSON* json = cJSON_CreateObject();
@@ -119,24 +120,25 @@ void McpServer::AddCommonTools() {
 
     AddTool("self.sleep.configure",
             "Configure sleep mode with all three settings at once. "
-            "Call self.sleep.get_status first to see current values, then call this with the complete desired configuration. "
-            "Parameters: enabled (bool), daily_shutdown (string HH:MM or empty to disable), idle_minutes (int 0-1440, 0=disabled).",
-            PropertyList({
-                Property("enabled", kPropertyTypeBoolean),
-                Property("daily_shutdown", kPropertyTypeString, ""),
-                Property("idle_minutes", kPropertyTypeInteger, 0, 0, 1440)
-            }),
+            "Call self.sleep.get_status first to see current values, then call this with the "
+            "complete desired configuration. "
+            "Parameters: enabled (bool), daily_shutdown (string HH:MM or empty to disable), "
+            "idle_minutes (int 0-1440, 0=disabled).",
+            PropertyList({Property("enabled", kPropertyTypeBoolean),
+                          Property("daily_shutdown", kPropertyTypeString, ""),
+                          Property("idle_minutes", kPropertyTypeInteger, 0, 0, 1440)}),
             [](const PropertyList& properties) -> ReturnValue {
                 bool enabled = properties["enabled"].value<bool>();
                 std::string daily = properties["daily_shutdown"].value<std::string>();
                 int idle = properties["idle_minutes"].value<int>();
-                
+
                 Settings settings("wifi", true);
                 settings.SetBool("sleep_mode", enabled);
-                
+
                 if (!daily.empty()) {
                     int h = 0, m = 0;
-                    if (sscanf(daily.c_str(), "%d:%d", &h, &m) != 2 || h < 0 || h > 23 || m < 0 || m > 59) {
+                    if (sscanf(daily.c_str(), "%d:%d", &h, &m) != 2 || h < 0 || h > 23 || m < 0 ||
+                        m > 59) {
                         return std::string("daily_shutdown invalid HH:MM");
                     }
                     settings.SetInt("sleep_off_at", h * 60 + m);
@@ -212,8 +214,7 @@ void McpServer::AddCommonTools() {
             "List the WebDAV music sources currently configured on this device. "
             "Read-only: add, edit or delete sources on the device web page, not through this tool. "
             "Call this before playing music so you know which sources are available.",
-            PropertyList(),
-            [this](const PropertyList& properties) -> ToolResult {
+            PropertyList(), [this](const PropertyList& properties) -> ToolResult {
                 Settings settings("music", true);
                 auto sources_json = settings.GetString("sources", "[]");
                 CJsonUniquePtr sources(cJSON_Parse(sources_json.c_str()));
@@ -226,8 +227,10 @@ void McpServer::AddCommonTools() {
             });
 
     AddTool("self.music.play",
-            "Play a single music track from a remote WebDAV source (远程播放). `source` is a JSON object: "
-            "{\"type\":\"webdav\",\"base_url\":\"...\",\"username\":\"...\",\"password\":\"...\",\"path\":\"...\"} "
+            "Play a single music track from a remote WebDAV source (远程播放). `source` is a JSON "
+            "object: "
+            "{\"type\":\"webdav\",\"base_url\":\"...\",\"username\":\"...\",\"password\":\"...\","
+            "\"path\":\"...\"} "
             "for a WebDAV source. "
             "Use `self.music.play_all` to play every track of a source.",
             PropertyList({Property("source", kPropertyTypeString)}),
@@ -237,17 +240,19 @@ void McpServer::AddCommonTools() {
 
     AddTool("self.music.play_all",
             "Play all music from a remote WebDAV source (远程播放/网盘音乐). "
-            "If `source` is omitted, the source selected on the device web page (saved on the device) is used. "
-            "If `index` >= 0, plays that saved source by index (use self.music.sources to see indices). "
-            "By default the saved playback mode (sequential/shuffle) is used; set `random` to true to switch to shuffle. "
+            "If `source` is omitted, the source selected on the device web page (saved on the "
+            "device) is used. "
+            "If `index` >= 0, plays that saved source by index (use self.music.sources to see "
+            "indices). "
+            "By default the saved playback mode (sequential/shuffle) is used; set `random` to true "
+            "to switch to shuffle. "
             "`source` is a JSON object: "
-            "{\"type\":\"webdav\",\"base_url\":\"...\",\"username\":\"...\",\"password\":\"...\",\"path\":\"...\"} "
+            "{\"type\":\"webdav\",\"base_url\":\"...\",\"username\":\"...\",\"password\":\"...\","
+            "\"path\":\"...\"} "
             "for a WebDAV source.",
-            PropertyList({
-                Property("source", kPropertyTypeString, ""),
-                Property("random", kPropertyTypeBoolean, false),
-                Property("index", kPropertyTypeInteger, -1)
-            }),
+            PropertyList({Property("source", kPropertyTypeString, ""),
+                          Property("random", kPropertyTypeBoolean, false),
+                          Property("index", kPropertyTypeInteger, -1)}),
             [this](const PropertyList& properties) -> ToolResult {
                 int index = properties["index"].value<int>();
                 if (index >= 0) {
@@ -282,9 +287,10 @@ void McpServer::AddCommonTools() {
                     return std::string("No music is playing");
                 }
                 char buf[256];
-                snprintf(buf, sizeof(buf), "%s, track %d of %d, %s mode",
-                         status.title.c_str(), status.track_index + 1, status.total,
-                         status.mode == Application::MusicPlayMode::kShuffle ? "shuffle" : "sequential");
+                snprintf(
+                    buf, sizeof(buf), "%s, track %d of %d, %s mode", status.title.c_str(),
+                    status.track_index + 1, status.total,
+                    status.mode == Application::MusicPlayMode::kShuffle ? "shuffle" : "sequential");
                 return std::string(buf);
             });
 
@@ -300,7 +306,8 @@ void McpServer::AddCommonTools() {
                 auto cmd = std::make_unique<PlaybackCommand>();
                 cmd->type = PlaybackCommandType::MODE;
                 cmd->priority = PlaybackPriority::MUSIC;
-                cmd->mode = mode == "shuffle" ? Application::MusicPlayMode::kShuffle : Application::MusicPlayMode::kSequential;
+                cmd->mode = mode == "shuffle" ? Application::MusicPlayMode::kShuffle
+                                              : Application::MusicPlayMode::kSequential;
                 return ToToolResult(scheduler.SubmitAndWait(std::move(cmd), 5000));
             });
 
@@ -331,8 +338,8 @@ void McpServer::AddCommonTools() {
                 return ToToolResult(scheduler.SubmitAndWait(std::move(cmd), 5000));
             });
 
-    AddTool("self.music.seek", "跳转到指定播放位置（毫秒）。", PropertyList(
-        {Property("time_ms", kPropertyTypeInteger, 0, 0, INT_MAX)}),
+    AddTool("self.music.seek", "跳转到指定播放位置（毫秒）。",
+            PropertyList({Property("time_ms", kPropertyTypeInteger, 0, 0, INT_MAX)}),
             [](const PropertyList& properties) -> ToolResult {
                 auto& scheduler = Application::GetInstance().GetPlaybackScheduler();
                 auto cmd = std::make_unique<PlaybackCommand>();
@@ -342,17 +349,18 @@ void McpServer::AddCommonTools() {
                 return ToToolResult(scheduler.SubmitAndWait(std::move(cmd), 5000));
             });
 
-    AddTool("self.music.search",
-            "在远程音源中按歌名或歌手名模糊查找音乐（对曲目标题做包含匹配）。"
-            "返回匹配曲目列表（含曲目序号 index 和标题 title）。"
-            "若匹配到多首，把列表读给用户并追问要播放哪一首；用户选定后用 self.music.play_track 播放。"
-            "`source` 为音源序号，默认 0。",
-            PropertyList({Property("keyword", kPropertyTypeString),
-                          Property("source", kPropertyTypeInteger, 0)}),
-            [this](const PropertyList& properties) -> ToolResult {
-                return SearchMusic(properties["keyword"].value<std::string>(),
-                                   properties["source"].value<int>());
-            });
+    AddTool(
+        "self.music.search",
+        "在远程音源中按歌名或歌手名模糊查找音乐（对曲目标题做包含匹配）。"
+        "返回匹配曲目列表（含曲目序号 index 和标题 title）。"
+        "若匹配到多首，把列表读给用户并追问要播放哪一首；用户选定后用 self.music.play_track 播放。"
+        "`source` 为音源序号，默认 0。",
+        PropertyList({Property("keyword", kPropertyTypeString),
+                      Property("source", kPropertyTypeInteger, 0)}),
+        [this](const PropertyList& properties) -> ToolResult {
+            return SearchMusic(properties["keyword"].value<std::string>(),
+                               properties["source"].value<int>());
+        });
 
     AddTool("self.music.play_track",
             "播放远程音源中的某一首曲目。`source` 为音源序号，`index` 为曲目序号"
@@ -373,15 +381,14 @@ void McpServer::AddCommonTools() {
             Application::GetInstance().SetRadioSource(radio_source);
         }
         if (radio_source) {
-            radio_source->SetPcmCallback([](std::vector<int16_t>&& pcm, int sample_rate,
-                                            int channels) {
-                static uint32_t pcm_id = 0;
-                Application::GetInstance().GetAudioService().PushPcmPlaybackTask(
-                    std::move(pcm), sample_rate, static_cast<uint32_t>(channels), ++pcm_id, 0);
-            });
-            Application::GetInstance().SetRadioStopHandler([radio_source]() {
-                radio_source->Stop();
-            });
+            radio_source->SetPcmCallback(
+                [](std::vector<int16_t>&& pcm, int sample_rate, int channels) {
+                    static uint32_t pcm_id = 0;
+                    Application::GetInstance().GetAudioService().PushPcmPlaybackTask(
+                        std::move(pcm), sample_rate, static_cast<uint32_t>(channels), ++pcm_id, 0);
+                });
+            Application::GetInstance().SetRadioStopHandler(
+                [radio_source]() { radio_source->Stop(); });
             Application::GetInstance().SetRadioStartHandler([radio_source](const std::string& url) {
                 radio_source->SetVolume(100);
                 if (!radio_source->Start(url)) {
@@ -392,33 +399,34 @@ void McpServer::AddCommonTools() {
                 Application::GetInstance().ArmRadioWatchdog(true);
                 ESP_LOGI(TAG, "Radio started: %s", url.c_str());
             });
-            radio_source->SetStateCallback([radio_source](radio::RadioState state,
-                                                          const std::string&) {
-                auto& app = Application::GetInstance();
-                if (state == radio::RadioState::kPlaying) {
-                    app.ArmRadioWatchdog(false);
-                } else if (state == radio::RadioState::kBuffering ||
-                           state == radio::RadioState::kConnecting) {
-                    app.ArmRadioWatchdog(true);
-                } else if (state == radio::RadioState::kStopped ||
-                           state == radio::RadioState::kError) {
-                    // 可能是断流后的瞬态，自动重连由 radio source 处理；
-                    // 只有显式 StopRadio() 才结束电台会话并恢复麦克风。
-                    app.ArmRadioWatchdog(false);
-                }
-            });
+            radio_source->SetStateCallback(
+                [radio_source](radio::RadioState state, const std::string&) {
+                    auto& app = Application::GetInstance();
+                    if (state == radio::RadioState::kPlaying) {
+                        app.ArmRadioWatchdog(false);
+                    } else if (state == radio::RadioState::kBuffering ||
+                               state == radio::RadioState::kConnecting) {
+                        app.ArmRadioWatchdog(true);
+                    } else if (state == radio::RadioState::kStopped ||
+                               state == radio::RadioState::kError) {
+                        // 可能是断流后的瞬态，自动重连由 radio source 处理；
+                        // 只有显式 StopRadio() 才结束电台会话并恢复麦克风。
+                        app.ArmRadioWatchdog(false);
+                    }
+                });
 
             AddTool("radio.play",
-                    "按名称播放已保存的网络电台（模糊匹配）。`name` 可选：为空或省略时播放第一个已保存电台。电台在设备网页端管理。",
+                    "按名称播放已保存的网络电台（模糊匹配）。`name` "
+                    "可选：为空或省略时播放第一个已保存电台。电台在设备网页端管理。",
                     PropertyList({Property("name", kPropertyTypeString, "")}),
                     [radio_source](const PropertyList& properties) -> ToolResult {
                         std::string name = properties["name"].value<std::string>();
                         auto stations = radio_source->GetStationManager().GetAllStations();
                         if (stations.empty()) {
                             std::string page = radio::RadioApiHandler::GetWebPageUrl();
-                            std::string hint = page.empty()
-                                ? "请先让设备联网，再用 radio.web_guide 获取网页地址。"
-                                : "请在浏览器打开 " + page + " 添加电台。";
+                            std::string hint =
+                                page.empty() ? "请先让设备联网，再用 radio.web_guide 获取网页地址。"
+                                             : "请在浏览器打开 " + page + " 添加电台。";
                             return std::unexpected("设备上还没有保存电台。" + hint);
                         }
                         // 用值拷贝保存选中电台：matches/stations 是局部 vector，
@@ -448,7 +456,8 @@ void McpServer::AddCommonTools() {
             AddTool("radio.next", "切到下一个已保存电台。", PropertyList(),
                     [radio_source](const PropertyList&) -> ToolResult {
                         auto station = radio_source->GetStationManager().GetNextStation();
-                        if (!station) return std::string("没有下一个电台");
+                        if (!station)
+                            return std::string("没有下一个电台");
                         Application::GetInstance().StartRadio(station->url, true);
                         return "正在播放：" + station->name;
                     });
@@ -456,36 +465,37 @@ void McpServer::AddCommonTools() {
             AddTool("radio.prev", "切到上一个已保存电台。", PropertyList(),
                     [radio_source](const PropertyList&) -> ToolResult {
                         auto station = radio_source->GetStationManager().GetPrevStation();
-                        if (!station) return std::string("没有上一个电台");
+                        if (!station)
+                            return std::string("没有上一个电台");
                         Application::GetInstance().StartRadio(station->url, true);
                         return "正在播放：" + station->name;
                     });
 
-            AddTool("radio.web_guide",
-                    "获取电台配置网页地址，供用户搜索、添加、删除电台和调节增益。",
-                    PropertyList(),
-                    [radio_source](const PropertyList&) -> ToolResult {
-                        std::string page = radio::RadioApiHandler::GetWebPageUrl();
-                        if (page.empty()) {
-                            return std::unexpected("设备尚未联网，网页地址不可用");
-                        }
-                        int count = static_cast<int>(
-                            radio_source->GetStationManager().GetAllStations().size());
-                        return "电台配置页：" + page + "。当前已保存 " + std::to_string(count) +
-                               "/" + std::to_string(radio::StationManager::kMaxStations) + " 台。";
-                    });
+            AddTool(
+                "radio.web_guide", "获取电台配置网页地址，供用户搜索、添加、删除电台和调节增益。",
+                PropertyList(), [radio_source](const PropertyList&) -> ToolResult {
+                    std::string page = radio::RadioApiHandler::GetWebPageUrl();
+                    if (page.empty()) {
+                        return std::unexpected("设备尚未联网，网页地址不可用");
+                    }
+                    int count =
+                        static_cast<int>(radio_source->GetStationManager().GetAllStations().size());
+                    return "电台配置页：" + page + "。当前已保存 " + std::to_string(count) + "/" +
+                           std::to_string(radio::StationManager::kMaxStations) + " 台。";
+                });
 
             AddTool("radio.stations.list",
-                    "列出设备已保存的电台（序号、名称、URL、分类、国家、增益）。",
-                    PropertyList(),
+                    "列出设备已保存的电台（序号、名称、URL、分类、国家、增益）。", PropertyList(),
                     [radio_source](const PropertyList&) -> ToolResult {
                         auto stations = radio_source->GetStationManager().GetAllStations();
-                        if (stations.empty()) return std::string("设备上还没有保存电台");
+                        if (stations.empty())
+                            return std::string("设备上还没有保存电台");
                         std::string out = "已保存电台：";
                         int idx = 1;
                         for (const auto& s : stations) {
                             out += " " + std::to_string(idx++) + ". " + s.name + " - " + s.url +
-                                   " [" + s.genre + "/" + s.country + "] (增益 " + std::to_string(s.gain) + "%)";
+                                   " [" + s.genre + "/" + s.country + "] (增益 " +
+                                   std::to_string(s.gain) + "%)";
                         }
                         return out;
                     });
@@ -493,13 +503,16 @@ void McpServer::AddCommonTools() {
             AddTool("radio.stations.delete",
                     "按序号删除已保存电台，需要 confirm=true；先列列表并向用户确认。",
                     PropertyList({
-                        Property("index", kPropertyTypeInteger, 1, 1, radio::StationManager::kMaxStations),
+                        Property("index", kPropertyTypeInteger, 1, 1,
+                                 radio::StationManager::kMaxStations),
                         Property("confirm", kPropertyTypeBoolean, false),
                     }),
                     [radio_source](const PropertyList& properties) -> ToolResult {
                         int index = properties["index"].value<int>();
                         if (!properties["confirm"].value<bool>()) {
-                            return std::string("删除电台需要 confirm=true，请先调用 radio.stations.list 并向用户确认。");
+                            return std::string(
+                                "删除电台需要 confirm=true，请先调用 radio.stations.list "
+                                "并向用户确认。");
                         }
                         auto& mgr = radio_source->GetStationManager();
                         auto stations = mgr.GetAllStations();
@@ -517,7 +530,9 @@ void McpServer::AddCommonTools() {
 #endif  // CONFIG_USE_RADIO
 
     // E-book (TTS) playback tools
-    AddTool("ebook.list", "分页列出 WebDAV 书源中的电子书（TXT），只返回书名。默认第 1 页、每页 20 本；用 page 翻页。播放时用 ebook.play 的 name 参数。",
+    AddTool("ebook.list",
+            "分页列出 WebDAV 书源中的电子书（TXT），只返回书名。默认第 1 页、每页 20 本；用 page "
+            "翻页。播放时用 ebook.play 的 name 参数。",
             PropertyList({Property("url", kPropertyTypeString, ""),
                           Property("username", kPropertyTypeString, ""),
                           Property("password", kPropertyTypeString, ""),
@@ -528,25 +543,30 @@ void McpServer::AddCommonTools() {
                 std::string url = properties["url"].value<std::string>();
                 std::string user = properties["username"].value<std::string>();
                 std::string pass = properties["password"].value<std::string>();
-                if (url.empty()) url = src.GetString("source_url", "");
-                if (user.empty()) user = src.GetString("source_user", "");
-                if (pass.empty()) pass = src.GetString("source_pass", "");
-                if (url.empty()) return std::string("未配置书源，请先在网页端 /book 保存或在参数中提供 url");
+                if (url.empty())
+                    url = src.GetString("source_url", "");
+                if (user.empty())
+                    user = src.GetString("source_user", "");
+                if (pass.empty())
+                    pass = src.GetString("source_pass", "");
+                if (url.empty())
+                    return std::string("未配置书源，请先在网页端 /book 保存或在参数中提供 url");
                 int page = properties["page"].value<int>();
                 int page_size = properties["page_size"].value<int>();
                 std::string error;
                 int total = 0;
                 // 全量列表（276 本）的 JSON 约 100KB，超过 MQTT 单次发布上限，
                 // 会导致工具结果发送失败、连接断开。只取一页且只回书名。
-                cJSON* books = ebook_api::ListSourceBooks(url, user, pass,
-                                                          (page - 1) * page_size, page_size,
-                                                          total, error);
-                if (books == nullptr) return std::string("列出书目失败: ") + error;
+                cJSON* books = ebook_api::ListSourceBooks(url, user, pass, (page - 1) * page_size,
+                                                          page_size, total, error);
+                if (books == nullptr)
+                    return std::string("列出书目失败: ") + error;
                 cJSON* slim = cJSON_CreateArray();
                 for (int i = 0; i < cJSON_GetArraySize(books); ++i) {
                     cJSON* b = cJSON_GetArrayItem(books, i);
                     auto* n = cJSON_GetObjectItem(b, "name");
-                    if (!cJSON_IsString(n)) continue;
+                    if (!cJSON_IsString(n))
+                        continue;
                     cJSON* item = cJSON_CreateObject();
                     cJSON_AddStringToObject(item, "name", n->valuestring);
                     auto* progress = cJSON_GetObjectItem(b, "progress");
@@ -564,62 +584,72 @@ void McpServer::AddCommonTools() {
                 cJSON_AddItemToObject(res, "books", slim);
                 return res;
             });
-    AddTool("ebook.play", "朗读 TXT 电子书。可用 name 模糊匹配书名（不传 url 时使用网页端保存的书源），或直接用 url 指定完整文件地址；name 和 url 都不传时继续朗读最近一次播放的书，并从上次进度继续。",
-            PropertyList({Property("name", kPropertyTypeString, ""),
-                          Property("url", kPropertyTypeString, ""),
-                          Property("username", kPropertyTypeString, ""),
-                          Property("password", kPropertyTypeString, "")}),
-            [](const PropertyList& properties) -> ReturnValue {
-                Settings src("ebook", false);
-                std::string name = properties["name"].value<std::string>();
-                std::string url = properties["url"].value<std::string>();
-                std::string user = properties["username"].value<std::string>();
-                std::string pass = properties["password"].value<std::string>();
-                if (user.empty()) user = src.GetString("source_user", "");
-                if (pass.empty()) pass = src.GetString("source_pass", "");
+    AddTool(
+        "ebook.play",
+        "朗读 TXT 电子书。可用 name 模糊匹配书名（不传 url 时使用网页端保存的书源），或直接用 url "
+        "指定完整文件地址；name 和 url 都不传时继续朗读最近一次播放的书，并从上次进度继续。",
+        PropertyList({Property("name", kPropertyTypeString, ""),
+                      Property("url", kPropertyTypeString, ""),
+                      Property("username", kPropertyTypeString, ""),
+                      Property("password", kPropertyTypeString, "")}),
+        [](const PropertyList& properties) -> ReturnValue {
+            Settings src("ebook", false);
+            std::string name = properties["name"].value<std::string>();
+            std::string url = properties["url"].value<std::string>();
+            std::string user = properties["username"].value<std::string>();
+            std::string pass = properties["password"].value<std::string>();
+            if (user.empty())
+                user = src.GetString("source_user", "");
+            if (pass.empty())
+                pass = src.GetString("source_pass", "");
 
-                // Fuzzy match by book name: resolve to a full URL from the source.
-                if (url.empty() && !name.empty()) {
-                    std::string source_url = src.GetString("source_url", "");
-                    if (source_url.empty()) return std::string("未配置书源，请先在网页端 /book 保存");
-                    std::string error;
-                    int total = 0;
-                    cJSON* books = ebook_api::ListSourceBooks(source_url, user, pass, 0, 0,
-                                                              total, error);
-                    if (books == nullptr) return std::string("列出书目失败: ") + error;
-                    std::string lower_name = name;
-                    std::transform(lower_name.begin(), lower_name.end(), lower_name.begin(), ::tolower);
-                    std::string matched_url;
-                    int matches = 0;
-                    for (int i = 0; i < cJSON_GetArraySize(books); ++i) {
-                        cJSON* b = cJSON_GetArrayItem(books, i);
-                        auto* u = cJSON_GetObjectItem(b, "url");
-                        auto* n = cJSON_GetObjectItem(b, "name");
-                        if (!cJSON_IsString(u) || !cJSON_IsString(n)) continue;
-                        std::string bn = n->valuestring;
-                        std::transform(bn.begin(), bn.end(), bn.begin(), ::tolower);
-                        if (bn.find(lower_name) != std::string::npos) {
-                            matched_url = u->valuestring;
-                            ++matches;
-                        }
+            // Fuzzy match by book name: resolve to a full URL from the source.
+            if (url.empty() && !name.empty()) {
+                std::string source_url = src.GetString("source_url", "");
+                if (source_url.empty())
+                    return std::string("未配置书源，请先在网页端 /book 保存");
+                std::string error;
+                int total = 0;
+                cJSON* books =
+                    ebook_api::ListSourceBooks(source_url, user, pass, 0, 0, total, error);
+                if (books == nullptr)
+                    return std::string("列出书目失败: ") + error;
+                std::string lower_name = name;
+                std::transform(lower_name.begin(), lower_name.end(), lower_name.begin(), ::tolower);
+                std::string matched_url;
+                int matches = 0;
+                for (int i = 0; i < cJSON_GetArraySize(books); ++i) {
+                    cJSON* b = cJSON_GetArrayItem(books, i);
+                    auto* u = cJSON_GetObjectItem(b, "url");
+                    auto* n = cJSON_GetObjectItem(b, "name");
+                    if (!cJSON_IsString(u) || !cJSON_IsString(n))
+                        continue;
+                    std::string bn = n->valuestring;
+                    std::transform(bn.begin(), bn.end(), bn.begin(), ::tolower);
+                    if (bn.find(lower_name) != std::string::npos) {
+                        matched_url = u->valuestring;
+                        ++matches;
                     }
-                    cJSON_Delete(books);
-                    if (matches == 0) return std::string("未找到匹配书名: ") + name;
-                    if (matches > 1) return std::string("书名匹配到多本书，请更精确或直接用 url");
-                    url = matched_url;
                 }
-                if (url.empty()) {
-                    std::string last_url, last_name;
-                    if (!EbookPlayer::GetLastBook(last_url, last_name)) {
-                        return std::string("没有最近播放的电子书，请提供 name 或 url");
-                    }
-                    url = last_url;
+                cJSON_Delete(books);
+                if (matches == 0)
+                    return std::string("未找到匹配书名: ") + name;
+                if (matches > 1)
+                    return std::string("书名匹配到多本书，请更精确或直接用 url");
+                url = matched_url;
+            }
+            if (url.empty()) {
+                std::string last_url, last_name;
+                if (!EbookPlayer::GetLastBook(last_url, last_name)) {
+                    return std::string("没有最近播放的电子书，请提供 name 或 url");
                 }
-                if (!Application::GetInstance().PlayEbook(url, user, pass)) {
-                    return std::string("无法加载或播放电子书");
-                }
-                return "开始朗读电子书";
-            });
+                url = last_url;
+            }
+            if (!Application::GetInstance().PlayEbook(url, user, pass)) {
+                return std::string("无法加载或播放电子书");
+            }
+            return "开始朗读电子书";
+        });
     AddTool("ebook.stop", "停止电子书朗读。", PropertyList(),
             [](const PropertyList&) -> ReturnValue {
                 Application::GetInstance().StopEbook();
@@ -852,11 +882,11 @@ std::string BasicAuthHeaderValue(const std::string& username, const std::string&
     const std::string credentials = username + ":" + password;
     size_t dlen = 0;
     mbedtls_base64_encode((unsigned char*)nullptr, 0, &dlen,
-                           (const unsigned char*)credentials.data(), credentials.size());
+                          (const unsigned char*)credentials.data(), credentials.size());
     std::string encoded(dlen, '\0');
     size_t olen = 0;
     mbedtls_base64_encode((unsigned char*)encoded.data(), encoded.size(), &olen,
-                           (const unsigned char*)credentials.data(), credentials.size());
+                          (const unsigned char*)credentials.data(), credentials.size());
     // mbedtls 把终止 NUL 计入 olen，留在头部会污染请求
     encoded.resize(strlen(encoded.c_str()));
     return "Basic " + encoded;
@@ -901,9 +931,8 @@ std::string NormalizePath(const std::string& path) {
             out.push_back(c);
             out.push_back(path[++i]);
             out.push_back(path[++i]);
-        } else if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                   (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' ||
-                   c == '~' || c == ':' || c == '@') {
+        } else if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                   c == '-' || c == '_' || c == '.' || c == '~' || c == ':' || c == '@') {
             out.push_back(c);
         } else {
             out.push_back('%');
@@ -927,9 +956,12 @@ std::string JoinUrl(const std::string& origin, const std::string& path) {
 // WebDAV 的 href 是百分号编码的，显示前还原成可读文字
 std::string UrlDecode(const std::string& in) {
     auto hex = [](char c) -> int {
-        if (c >= '0' && c <= '9') return c - '0';
-        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        if (c >= '0' && c <= '9')
+            return c - '0';
+        if (c >= 'a' && c <= 'f')
+            return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F')
+            return c - 'A' + 10;
         return -1;
     };
     std::string out;
@@ -958,7 +990,7 @@ std::vector<std::string> LoadMusicSources() {
         return result;
     }
     cJSON* item = nullptr;
-    cJSON_ArrayForEach(item, sources.get()) {
+    cJSON_ArrayForEach (item, sources.get()) {
         if (item == nullptr || !cJSON_IsObject(item)) {
             continue;
         }
@@ -1080,7 +1112,8 @@ std::vector<std::string> ExtractXmlHrefs(
             pos = end + end_len;
             continue;
         }
-        if (total != nullptr) ++*total;
+        if (total != nullptr)
+            ++*total;
         if (limit <= 0 || (matched >= offset && matched < offset + limit)) {
             hrefs.push_back(href);
         }
@@ -1108,13 +1141,16 @@ std::expected<std::string, std::string> WebdavList(
     auto username_item = cJSON_GetObjectItem(source_json.get(), "username");
     auto password_item = cJSON_GetObjectItem(source_json.get(), "password");
     auto path_item = cJSON_GetObjectItem(source_json.get(), "path");
-    if (base_url_item == nullptr || !cJSON_IsString(base_url_item) || strlen(base_url_item->valuestring) == 0) {
+    if (base_url_item == nullptr || !cJSON_IsString(base_url_item) ||
+        strlen(base_url_item->valuestring) == 0) {
         return std::unexpected("Invalid source: webdav type requires base_url");
     }
-    if (username_item == nullptr || !cJSON_IsString(username_item) || strlen(username_item->valuestring) == 0) {
+    if (username_item == nullptr || !cJSON_IsString(username_item) ||
+        strlen(username_item->valuestring) == 0) {
         return std::unexpected("Invalid source: webdav type requires username");
     }
-    if (password_item == nullptr || !cJSON_IsString(password_item) || strlen(password_item->valuestring) == 0) {
+    if (password_item == nullptr || !cJSON_IsString(password_item) ||
+        strlen(password_item->valuestring) == 0) {
         return std::unexpected("Invalid source: webdav type requires password");
     }
     if (path_item == nullptr || !cJSON_IsString(path_item) || strlen(path_item->valuestring) == 0) {
@@ -1144,10 +1180,11 @@ std::expected<std::string, std::string> WebdavList(
         http->SetHeader("Content-Type", "application/xml");
         http->SetHeader("Depth", depth);
         // PROPFIND requires an XML request body describing the query.
-        http->SetContent(std::string("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
-                                     "<D:propfind xmlns:D=\"DAV:\">"
-                                     "<D:prop><D:displayname/></D:prop>"
-                                     "</D:propfind>"));
+        http->SetContent(
+            std::string("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                        "<D:propfind xmlns:D=\"DAV:\">"
+                        "<D:prop><D:displayname/></D:prop>"
+                        "</D:propfind>"));
         if (auto opened = http->Open("PROPFIND", url); !opened) {
             last_error = "Failed to open URL: " + url + " (" + opened.error().ToString() + ")";
             http->Close();
@@ -1203,8 +1240,9 @@ std::expected<std::string, std::string> McpServer::ListWebdav(const std::string&
     return WebdavList(source, 0, 0, nullptr, {});
 }
 
-std::expected<std::string, std::string> McpServer::ListWebdavPage(
-    const std::string& source, int offset, int limit, int* total, bool audio_only) {
+std::expected<std::string, std::string> McpServer::ListWebdavPage(const std::string& source,
+                                                                  int offset, int limit, int* total,
+                                                                  bool audio_only) {
     return WebdavList(source, offset, limit, total,
                       audio_only ? std::function<bool(const std::string&)>(IsAudioHref)
                                  : std::function<bool(const std::string&)>(IsTxtHref));
@@ -1240,7 +1278,8 @@ ToolResult McpServer::PlayMusic(const std::string& source) {
             strlen(password_item->valuestring) == 0) {
             return std::unexpected("Invalid source: webdav type requires password");
         }
-        if (path_item == nullptr || !cJSON_IsString(path_item) || strlen(path_item->valuestring) == 0) {
+        if (path_item == nullptr || !cJSON_IsString(path_item) ||
+            strlen(path_item->valuestring) == 0) {
             return std::unexpected("Invalid source: webdav type requires path");
         }
         std::string base_url = base_url_item->valuestring;
@@ -1273,8 +1312,8 @@ ToolResult McpServer::PlayMusic(const std::string& source) {
 }
 
 __attribute__((noinline)) std::expected<std::vector<Application::MusicSource>, std::string>
-McpServer::ListMusicTracks(const std::string& source, bool* truncated, int offset,
-                           int limit, int* total) {
+McpServer::ListMusicTracks(const std::string& source, bool* truncated, int offset, int limit,
+                           int* total) {
     int matched = 0;
     // Always filter by audio extension: the raw ListWebdav result also contains
     // directories and non-audio files, which would shift track indices.
@@ -1283,7 +1322,8 @@ McpServer::ListMusicTracks(const std::string& source, bool* truncated, int offse
         return std::unexpected(listing.error());
     }
     constexpr size_t kMaxMusicTracks = 500;
-    if (total != nullptr) *total = std::min(matched, static_cast<int>(kMaxMusicTracks));
+    if (total != nullptr)
+        *total = std::min(matched, static_cast<int>(kMaxMusicTracks));
     CJsonUniquePtr source_json(cJSON_Parse(source.c_str()));
     std::string origin;
     std::string username;
@@ -1331,7 +1371,8 @@ McpServer::ListMusicTracks(const std::string& source, bool* truncated, int offse
     return tracks;
 }
 
-__attribute__((noinline)) ToolResult McpServer::PlayMusicAll(const std::string& source, bool random) {
+__attribute__((noinline)) ToolResult McpServer::PlayMusicAll(const std::string& source,
+                                                             bool random) {
     // 未指定音源时回退到 NVS 里保存的选中音源
     std::string resolved_source = source;
     int resolved_index = -1;
@@ -1519,12 +1560,12 @@ void McpServer::AddTool(std::unique_ptr<McpTool> tool) {
 
 void McpServer::RemoveToolsWithPrefix(const std::string& prefix) {
     size_t before = tools_.size();
-    tools_.erase(std::remove_if(tools_.begin(), tools_.end(),
-                                [&prefix](const auto& tool) {
-                                    return tool->name().rfind(prefix, 0) == 0;
-                                }),
-                 tools_.end());
-    ESP_LOGI(TAG, "Removed %u tools with prefix %s", (unsigned)(before - tools_.size()), prefix.c_str());
+    tools_.erase(
+        std::remove_if(tools_.begin(), tools_.end(),
+                       [&prefix](const auto& tool) { return tool->name().rfind(prefix, 0) == 0; }),
+        tools_.end());
+    ESP_LOGI(TAG, "Removed %u tools with prefix %s", (unsigned)(before - tools_.size()),
+             prefix.c_str());
 }
 
 void McpServer::AddTool(const std::string& name, const std::string& description,
@@ -1898,7 +1939,7 @@ void McpServer::DoToolCall(McpRequestContext context, McpTool* tool, const cJSON
             ReplyError(context, -32602, validation.error(), response_sender);
             return;
         }
-        if (!argument.has_default_value() && !found) {
+        if (!argument.optional() && !argument.has_default_value() && !found) {
             ReplyError(context, -32602, "Missing required argument: " + argument.name(),
                        response_sender);
             return;

@@ -19,6 +19,99 @@ constexpr uint32_t kWorkerStack = 16384;
 // 单次调用等待上限，与 mcp_client 的 10s 网络超时配套
 constexpr int kCallTimeoutMs = 12000;
 constexpr int kQueueDepth = 4;
+
+// 把远端工具的 inputSchema 转成设备侧能声明的参数表。
+// 福耀现有工具的参数只有 string/integer/number/boolean 四种，其它类型跳过。
+PropertyList BuildProxyProperties(const std::string& schema_json) {
+    PropertyList props;
+    cJSON* schema = cJSON_Parse(schema_json.c_str());
+    if (schema == nullptr) {
+        return props;
+    }
+
+    cJSON* required = cJSON_GetObjectItem(schema, "required");
+    cJSON* properties = cJSON_GetObjectItem(schema, "properties");
+    if (!cJSON_IsObject(properties)) {
+        cJSON_Delete(schema);
+        return props;
+    }
+
+    cJSON* item = nullptr;
+    cJSON_ArrayForEach (item, properties) {
+        cJSON* type = cJSON_GetObjectItem(item, "type");
+        if (item->string == nullptr || !cJSON_IsString(type)) {
+            continue;
+        }
+        std::string name = item->string;
+        std::string type_str = type->valuestring;
+        cJSON* def = cJSON_GetObjectItem(item, "default");
+
+        Property property(name, kPropertyTypeString);
+        if (type_str == "string") {
+            property = cJSON_IsString(def)
+                           ? Property(name, kPropertyTypeString, std::string(def->valuestring))
+                           : Property(name, kPropertyTypeString);
+        } else if (type_str == "integer" || type_str == "number") {
+            property = cJSON_IsNumber(def)
+                           ? Property(name, kPropertyTypeInteger, (int)def->valuedouble)
+                           : Property(name, kPropertyTypeInteger);
+        } else if (type_str == "boolean") {
+            property = cJSON_IsBool(def)
+                           ? Property(name, kPropertyTypeBoolean, (bool)cJSON_IsTrue(def))
+                           : Property(name, kPropertyTypeBoolean);
+        } else {
+            ESP_LOGW(TAG, "Skip parameter %s of unsupported type %s", name.c_str(),
+                     type_str.c_str());
+            continue;
+        }
+
+        // Property 没有 enum 字段，把可选值写进描述里
+        std::string desc;
+        cJSON* desc_item = cJSON_GetObjectItem(item, "description");
+        if (cJSON_IsString(desc_item) && desc_item->valuestring != nullptr) {
+            desc = desc_item->valuestring;
+        }
+        cJSON* enum_item = cJSON_GetObjectItem(item, "enum");
+        if (cJSON_IsArray(enum_item)) {
+            std::string values;
+            cJSON* value = nullptr;
+            cJSON_ArrayForEach (value, enum_item) {
+                if (!cJSON_IsString(value)) {
+                    continue;
+                }
+                if (!values.empty()) {
+                    values += "/";
+                }
+                values += value->valuestring;
+            }
+            if (!values.empty()) {
+                desc += "（可选值：" + values + "）";
+            }
+        }
+        if (desc.size() > 160) {
+            desc.resize(160);
+        }
+        if (!desc.empty()) {
+            property.SetDescription(desc);
+        }
+
+        bool is_required = false;
+        cJSON* req = nullptr;
+        cJSON_ArrayForEach (req, required) {
+            if (cJSON_IsString(req) && name == req->valuestring) {
+                is_required = true;
+                break;
+            }
+        }
+        if (!is_required && !property.has_default_value()) {
+            property.SetOptional();
+        }
+        props.AddProperty(property);
+    }
+
+    cJSON_Delete(schema);
+    return props;
+}
 }  // namespace
 
 // worker 执行的一项任务：调用工具，或整体重连
@@ -88,8 +181,9 @@ void McpManager::WorkerTask(void* arg) {
         if (job->kind == CallJob::Kind::kRefresh) {
             self->refresh_pending_ = false;
             bool reconnect_all = self->refresh_reconnect_all_.exchange(false) || job->reconnect_all;
-            self->RefreshAll(reconnect_all);
             delete job;
+            self->RefreshAll(reconnect_all);
+            self->refresh_done_ = true;
             continue;
         } else if (job->client) {
             // CallTool 内部同步完成，结果直接写回 job
@@ -366,24 +460,18 @@ void McpManager::SetAllowedTools(const std::string& server_id,
 
     SaveToNVS();
 
-    std::shared_ptr<McpHttpClient> client;
+    // 旧客户端只留了旧白名单的参数表，新勾选的工具没有 schema。
+    // 丢掉它让刷新重新拉一次 tools/list，顺便把旧工具摘掉。
+    UnregisterProxyTools(server_id);
     {
         std::lock_guard<std::mutex> lock(clients_mutex_);
-        for (const auto& c : clients_) {
-            if (c->GetServerId() == server_id && c->IsConnected()) {
-                client = c;
-                break;
-            }
-        }
+        clients_.erase(std::remove_if(clients_.begin(), clients_.end(),
+                                      [&](const auto& c) { return c->GetServerId() == server_id; }),
+                       clients_.end());
     }
-
-    // 重新注册前先摘掉旧工具（回调里持有客户端指针）
-    UnregisterProxyTools(server_id);
-    if (client) {
-        RegisterProxyTools(client, entry);
+    if (entry.enabled) {
+        StartRefresh();
     }
-    if (tools_changed_cb_)
-        tools_changed_cb_();
 }
 
 std::vector<McpServerEntry> McpManager::GetServerConfigs() const {
@@ -412,6 +500,7 @@ void McpManager::StartRefresh(bool reconnect_all) {
         return;
     }
 
+    refresh_done_ = false;
     auto* job = new CallJob();
     job->kind = CallJob::Kind::kRefresh;
     job->reconnect_all = reconnect_all;
@@ -420,7 +509,17 @@ void McpManager::StartRefresh(bool reconnect_all) {
         delete job;
         // 别让 pending 卡住，否则之后所有刷新都被当成重复请求丢掉
         refresh_pending_ = false;
+        refresh_done_ = true;
     }
+}
+
+bool McpManager::WaitForRefresh(int timeout_ms) {
+    int waited = 0;
+    while (!refresh_done_.load() && waited < timeout_ms) {
+        vTaskDelay(pdMS_TO_TICKS(20));
+        waited += 20;
+    }
+    return refresh_done_.load();
 }
 
 void McpManager::RefreshAll(bool reconnect_all) {
@@ -479,22 +578,33 @@ void McpManager::RefreshAll(bool reconnect_all) {
                  (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
 
         auto client = std::make_shared<McpHttpClient>(client_config);
-        // ListTools 同步跑完，之后这个客户端的状态不再变化（只读），
-        // 所以可以放心地再发布到 clients_，其它任务读取时不会撞上写。
-        client->ListTools([this, config, client](const std::vector<McpToolDef>&,
-                                                 const std::string& error) {
-            if (!error.empty()) {
-                ESP_LOGE(TAG, "[%s] Failed to list tools: %s", config.id.c_str(), error.c_str());
-                if (status_cb_)
-                    status_cb_(config.id, false, error);
-                return;
+        client->SetAllowedTools(config.allowed_tools);
+        // TLS 握手要临时申请内部 DMA 缓冲，WiFi 扫描/漫游时可能失败一次；
+        // 隔 2 秒重试一次，避免服务一直停在未连接状态。
+        bool connected = false;
+        std::string error;
+        for (int attempt = 0; attempt < 2 && !connected; ++attempt) {
+            if (attempt > 0) {
+                ESP_LOGW(TAG, "[%s] retrying connection in 2s", config.id.c_str());
+                vTaskDelay(pdMS_TO_TICKS(2000));
             }
+            error.clear();
+            // ListTools 同步跑完，之后这个客户端的状态不再变化（只读），
+            // 所以可以放心地再发布到 clients_，其它任务读取时不会撞上写。
+            client->ListTools([&](const std::vector<McpToolDef>&, const std::string& err) {
+                connected = err.empty();
+                error = err;
+            });
+        }
+        if (connected) {
             RegisterProxyTools(client, config);
-            if (status_cb_)
-                status_cb_(config.id, true, "");
             if (tools_changed_cb_)
                 tools_changed_cb_();
-        });
+        } else {
+            ESP_LOGE(TAG, "[%s] Failed to list tools: %s", config.id.c_str(), error.c_str());
+        }
+        if (status_cb_)
+            status_cb_(config.id, connected, connected ? "" : error);
 
         std::lock_guard<std::mutex> lock(clients_mutex_);
         clients_.push_back(client);
@@ -538,7 +648,7 @@ void McpManager::RegisterProxyTools(const std::shared_ptr<McpHttpClient>& client
             std::string result;
             std::string error;
             // 调用方可能是 MQTT/httpd 任务，栈不够 TLS 握手
-            CallOnWorker(client, tool_name, args.to_json(), &result, &error);
+            CallOnWorker(client, tool_name, args.arguments_json(), &result, &error);
             if (!error.empty()) {
                 return std::unexpected("MCP error: " + error);
             }
@@ -571,7 +681,7 @@ void McpManager::RegisterProxyTools(const std::shared_ptr<McpHttpClient>& client
             return std::unexpected("No result in MCP response");
         };
 
-        PropertyList props;
+        PropertyList props = BuildProxyProperties(tool_def.input_schema);
         mcp_server_.AddTool(SanitizeToolName(config.id, tool_def.name), tool_def.description, props,
                             callback);
         ESP_LOGD(TAG, "Registered proxy tool: %s", tool_def.name.c_str());

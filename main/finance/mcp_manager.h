@@ -80,6 +80,9 @@ public:
     // reconnect_all=false 时保留已连上的连接，只补连没连上的。
     void StartRefresh(bool reconnect_all = false);
 
+    // 等这次刷新跑完（调用方用于把代理工具赶在网关拉目录之前注册好）
+    bool WaitForRefresh(int timeout_ms);
+
     // 设置回调
     void SetStatusCallback(StatusCallback cb) { status_cb_ = std::move(cb); }
     void SetToolsChangedCallback(ToolsChangedCallback cb) { tools_changed_cb_ = std::move(cb); }
@@ -113,6 +116,7 @@ private:
     // 连续点击只跑一次刷新：排队等待的刷新没有意义
     std::atomic<bool> refresh_pending_{false};
     std::atomic<bool> refresh_reconnect_all_{false};
+    std::atomic<bool> refresh_done_{true};
 
     QueueHandle_t call_queue_ = nullptr;
     SemaphoreHandle_t job_mutex_ = nullptr;

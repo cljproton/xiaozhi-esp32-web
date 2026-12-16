@@ -87,6 +87,9 @@ private:
     std::optional<int> min_value_;  // 新增：整数最小值
     std::optional<int> max_value_;  // 新增：整数最大值
     std::optional<size_t> max_length_;
+    std::string description_;
+    bool optional_ = false;  // 没给默认值也可以不传（转发给远端工具时保持"未传"）
+    bool set_ = false;       // 本次调用里显式给了值
 
 public:
     // Required field constructor
@@ -136,9 +139,22 @@ public:
         return *this;
     }
 
+    // Optional without default: not required, and omitted from forwarded arguments
+    Property& SetOptional() {
+        optional_ = true;
+        return *this;
+    }
+
+    Property& SetDescription(std::string description) {
+        description_ = std::move(description);
+        return *this;
+    }
+
     inline const std::string& name() const { return name_; }
     inline PropertyType type() const { return type_; }
     inline bool has_default_value() const { return has_default_value_; }
+    inline bool optional() const { return optional_; }
+    inline bool is_set() const { return set_; }
     inline bool has_range() const { return min_value_.has_value() && max_value_.has_value(); }
     inline int min_value() const { return min_value_.value_or(0); }
     inline int max_value() const { return max_value_.value_or(0); }
@@ -185,6 +201,7 @@ public:
             return std::unexpected(std::move(error));
         }
         value_ = value;
+        set_ = true;
         return {};
     }
 
@@ -194,6 +211,9 @@ public:
             return {};
         }
 
+        if (!description_.empty()) {
+            cJSON_AddStringToObject(json.get(), "description", description_.c_str());
+        }
         if (type_ == kPropertyTypeBoolean) {
             cJSON_AddStringToObject(json.get(), "type", "boolean");
             if (has_default_value_) {
@@ -223,6 +243,20 @@ public:
         CJsonStringUniquePtr json_str(cJSON_PrintUnformatted(json.get()));
         return json_str != nullptr ? std::string(json_str.get()) : std::string();
     }
+
+    // 当前值（用于把一次调用原样转发给上游工具）
+    CJsonUniquePtr value_json() const {
+        if (type_ == kPropertyTypeBoolean) {
+            return CJsonUniquePtr(cJSON_CreateBool(value<bool>()));
+        }
+        if (type_ == kPropertyTypeInteger) {
+            return CJsonUniquePtr(cJSON_CreateNumber(value<int>()));
+        }
+        if (type_ == kPropertyTypeString) {
+            return CJsonUniquePtr(cJSON_CreateString(value<std::string>().c_str()));
+        }
+        return nullptr;
+    }
 };
 
 class PropertyList {
@@ -249,11 +283,33 @@ public:
     std::vector<std::string> GetRequired() const {
         std::vector<std::string> required;
         for (auto& property : properties_) {
-            if (!property.has_default_value()) {
+            if (!property.optional() && !property.has_default_value()) {
                 required.push_back(property.name());
             }
         }
         return required;
+    }
+
+    // 只序列化本次调用显式给出的参数，没给的可选参数留空由上游取默认值
+    std::string arguments_json() const {
+        CJsonUniquePtr json(cJSON_CreateObject());
+        if (json == nullptr) {
+            return {};
+        }
+
+        for (const auto& property : properties_) {
+            if (!property.is_set()) {
+                continue;
+            }
+            CJsonUniquePtr value(property.value_json());
+            if (value != nullptr &&
+                cJSON_AddItemToObject(json.get(), property.name().c_str(), value.get())) {
+                value.release();
+            }
+        }
+
+        CJsonStringUniquePtr json_str(cJSON_PrintUnformatted(json.get()));
+        return json_str != nullptr ? std::string(json_str.get()) : std::string();
     }
 
     std::string to_json() const {
@@ -484,9 +540,9 @@ public:
     // Paged listing: only hrefs in [offset, offset+limit) are returned; `*total`
     // (if given) counts every matching href. audio_only=true filters by audio
     // extensions, otherwise only .txt files count.
-    std::expected<std::string, std::string> ListWebdavPage(
-        const std::string& source, int offset, int limit, int* total = nullptr,
-        bool audio_only = false);
+    std::expected<std::string, std::string> ListWebdavPage(const std::string& source, int offset,
+                                                           int limit, int* total = nullptr,
+                                                           bool audio_only = false);
     // base_url 只保留 scheme://host[:port]，供音源迁移复用
     static std::string UrlOrigin(const std::string& url);
     // WebDAV audio tracks in a source directory; shared by the play-all and count tools.

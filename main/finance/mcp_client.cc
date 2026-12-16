@@ -1,10 +1,10 @@
 #include "mcp_client.h"
 
-#include <cJSON.h>
+#include <esp_crt_bundle.h>
+#include <esp_http_client.h>
 #include <esp_log.h>
 #include <esp_random.h>
-#include <esp_http_client.h>
-#include <esp_crt_bundle.h>
+#include <cJSON.h>
 #include <algorithm>
 #include <cstring>
 #include <sstream>
@@ -144,8 +144,8 @@ void McpHttpClient::CallTool(const std::string& tool_name, const std::string& ar
 
     std::ostringstream oss;
     oss << R"({"jsonrpc":"2.0","id":)" << (esp_random() % 1000000)
-        << R"(,"method":"tools/call","params":{"name":")" << tool_name
-        << R"(","arguments":)" << arguments_json << "}}";
+        << R"(,"method":"tools/call","params":{"name":")" << tool_name << R"(","arguments":)"
+        << arguments_json << "}}";
 
     std::string response, error;
     if (!PostJson(main_url_, oss.str(), config_.api_key, config_.name, &response, &error)) {
@@ -174,13 +174,30 @@ bool McpHttpClient::ParseToolsList(const std::string& json) {
             cJSON* tool = cJSON_GetArrayItem(tools_array, i);
             McpToolDef def;
             cJSON* name_item = cJSON_GetObjectItem(tool, "name");
-            if (cJSON_IsString(name_item)) def.name = name_item->valuestring;
+            if (cJSON_IsString(name_item))
+                def.name = name_item->valuestring;
             cJSON* desc_item = cJSON_GetObjectItem(tool, "description");
             if (cJSON_IsString(desc_item) && desc_item->valuestring != nullptr) {
-                def.description.assign(desc_item->valuestring,
-                                       std::min(strlen(desc_item->valuestring), kMaxDescriptionBytes));
+                def.description.assign(
+                    desc_item->valuestring,
+                    std::min(strlen(desc_item->valuestring), kMaxDescriptionBytes));
             }
-            if (!def.name.empty()) tools_.push_back(std::move(def));
+            // 白名单里的工具才保留参数表：AI 得靠它知道该传什么
+            bool allowed = std::find(allowed_tools_.begin(), allowed_tools_.end(), def.name) !=
+                           allowed_tools_.end();
+            cJSON* schema_item = cJSON_GetObjectItem(tool, "inputSchema");
+            if (allowed && cJSON_IsObject(schema_item)) {
+                cJSON* props = cJSON_GetObjectItem(schema_item, "properties");
+                if (cJSON_IsObject(props) && cJSON_GetArraySize(props) > 0) {
+                    char* schema_str = cJSON_PrintUnformatted(schema_item);
+                    if (schema_str != nullptr) {
+                        def.input_schema = schema_str;
+                        free(schema_str);
+                    }
+                }
+            }
+            if (!def.name.empty())
+                tools_.push_back(std::move(def));
         }
     } else {
         cJSON* err = cJSON_GetObjectItem(root, "error");

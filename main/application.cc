@@ -12,25 +12,25 @@
 #if CONFIG_USE_RADIO
 #include "radio/radio_source.h"
 #endif
+#include "ebook/ebook_player.h"
 #include "settings.h"
 #include "system_info.h"
 #include "text_glyph_payload.h"
 #include "weather/weather_service.h"
-#include "ebook/ebook_player.h"
 #include "websocket_protocol.h"
 
 #include <driver/gpio.h>
+#include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <esp_netif_sntp.h>
+#include <esp_random.h>
 #include <arpa/inet.h>
 #include <cJSON.h>
+#include <sys/time.h>
 #include <algorithm>
 #include <cstring>
 #include <ctime>
 #include <limits>
-#include <sys/time.h>
-#include <esp_heap_caps.h>
-#include <esp_random.h>
 
 #define TAG "Application"
 
@@ -38,9 +38,12 @@
 // lang_config.h stays untouched.
 #if defined(CONFIG_LANGUAGE_ZH_CN) || defined(CONFIG_LANGUAGE_ZH_TW)
 static const char* IdleGreeting(int hour) {
-    if (hour >= 5 && hour < 11) return "早上好";
-    if (hour >= 11 && hour < 13) return "中午好";
-    if (hour >= 13 && hour < 18) return "下午好";
+    if (hour >= 5 && hour < 11)
+        return "早上好";
+    if (hour >= 11 && hour < 13)
+        return "中午好";
+    if (hour >= 13 && hour < 18)
+        return "下午好";
     return "晚上好";
 }
 static void IdleDateFormat(const struct tm* tm, char* out, size_t len) {
@@ -48,39 +51,56 @@ static void IdleDateFormat(const struct tm* tm, char* out, size_t len) {
     snprintf(out, len, "%d月%d日 周%s", tm->tm_mon + 1, tm->tm_mday, weeks[tm->tm_wday % 7]);
 }
 static const char* IdleWeatherHint(int code, float temp, bool valid) {
-    if (!valid) return "天气获取中…";
-    if (code >= 95) return "雷暴天气，尽量减少外出";
-    if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return "出门记得带伞";
-    if ((code >= 71 && code <= 77) || code == 85 || code == 86) return "道路湿滑，注意保暖";
-    if (temp < 10) return "天气寒冷，注意添衣";
-    if (temp > 30) return "天气炎热，注意补水";
-    if (code == 0 && temp > 25) return "阳光明媚，适合外出";
+    if (!valid)
+        return "天气获取中…";
+    if (code >= 95)
+        return "雷暴天气，尽量减少外出";
+    if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82))
+        return "出门记得带伞";
+    if ((code >= 71 && code <= 77) || code == 85 || code == 86)
+        return "道路湿滑，注意保暖";
+    if (temp < 10)
+        return "天气寒冷，注意添衣";
+    if (temp > 30)
+        return "天气炎热，注意补水";
+    if (code == 0 && temp > 25)
+        return "阳光明媚，适合外出";
     return "";
 }
 #else
 static const char* IdleGreeting(int hour) {
-    if (hour >= 5 && hour < 11) return "Good morning";
-    if (hour >= 11 && hour < 13) return "Good noon";
-    if (hour >= 13 && hour < 18) return "Good afternoon";
+    if (hour >= 5 && hour < 11)
+        return "Good morning";
+    if (hour >= 11 && hour < 13)
+        return "Good noon";
+    if (hour >= 13 && hour < 18)
+        return "Good afternoon";
     return "Good evening";
 }
 static void IdleDateFormat(const struct tm* tm, char* out, size_t len) {
     strftime(out, len, "%b %d, %a", tm);
 }
 static const char* IdleWeatherHint(int code, float temp, bool valid) {
-    if (!valid) return "Getting weather…";
-    if (code >= 95) return "Thunderstorm, stay indoors";
-    if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return "Take an umbrella";
-    if ((code >= 71 && code <= 77) || code == 85 || code == 86) return "Slippery roads, bundle up";
-    if (temp < 10) return "Cold, dress warmly";
-    if (temp > 30) return "Hot, stay hydrated";
-    if (code == 0 && temp > 25) return "Lovely day to go out";
+    if (!valid)
+        return "Getting weather…";
+    if (code >= 95)
+        return "Thunderstorm, stay indoors";
+    if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82))
+        return "Take an umbrella";
+    if ((code >= 71 && code <= 77) || code == 85 || code == 86)
+        return "Slippery roads, bundle up";
+    if (temp < 10)
+        return "Cold, dress warmly";
+    if (temp > 30)
+        return "Hot, stay hydrated";
+    if (code == 0 && temp > 25)
+        return "Lovely day to go out";
     return "";
 }
 #endif
 
-Application::Application() : notify_player_(audio_service_),
-                              playback_scheduler_(std::make_unique<PlaybackScheduler>()) {
+Application::Application()
+    : notify_player_(audio_service_), playback_scheduler_(std::make_unique<PlaybackScheduler>()) {
     event_group_ = xEventGroupCreate();
     playback_snapshot_ = static_cast<PlaybackSnapshot*>(
         heap_caps_malloc(sizeof(PlaybackSnapshot), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
@@ -108,39 +128,35 @@ Application::Application() : notify_player_(audio_service_),
     esp_timer_create(&clock_timer_args, &clock_timer_handle_);
 
     // 电台缓冲看门狗：连接/缓冲超时后自动停台并恢复麦克风
-    esp_timer_create_args_t wd_args = {
-        .callback = RadioWatchdogCallback,
-        .arg = this,
-        .dispatch_method = ESP_TIMER_TASK,
-        .name = "radio_watchdog",
-        .skip_unhandled_events = true};
+    esp_timer_create_args_t wd_args = {.callback = RadioWatchdogCallback,
+                                       .arg = this,
+                                       .dispatch_method = ESP_TIMER_TASK,
+                                       .name = "radio_watchdog",
+                                       .skip_unhandled_events = true};
     esp_timer_create(&wd_args, &radio_watchdog_timer_);
 
     // 电台等待 TTS 兜底超时：AI 触发的起流若迟迟等不到 tts stop，到点强制起播
-    esp_timer_create_args_t pending_args = {
-        .callback = RadioPendingTimeoutCallback,
-        .arg = this,
-        .dispatch_method = ESP_TIMER_TASK,
-        .name = "radio_pending",
-        .skip_unhandled_events = true};
+    esp_timer_create_args_t pending_args = {.callback = RadioPendingTimeoutCallback,
+                                            .arg = this,
+                                            .dispatch_method = ESP_TIMER_TASK,
+                                            .name = "radio_pending",
+                                            .skip_unhandled_events = true};
     esp_timer_create(&pending_args, &radio_pending_timer_);
 
     // 重连续播去抖 timer：网络恢复后延时 2s 再续播，等网络稳定
-    esp_timer_create_args_t resume_args = {
-        .callback = NetworkResumeTimerCallback,
-        .arg = this,
-        .dispatch_method = ESP_TIMER_TASK,
-        .name = "net_resume",
-        .skip_unhandled_events = true};
+    esp_timer_create_args_t resume_args = {.callback = NetworkResumeTimerCallback,
+                                           .arg = this,
+                                           .dispatch_method = ESP_TIMER_TASK,
+                                           .name = "net_resume",
+                                           .skip_unhandled_events = true};
     esp_timer_create(&resume_args, &network_resume_timer_);
 
     // 音乐播放中断续播重试 timer（指数退避）
-    esp_timer_create_args_t retry_args = {
-        .callback = MusicRetryTimerCallback,
-        .arg = this,
-        .dispatch_method = ESP_TIMER_TASK,
-        .name = "music_retry",
-        .skip_unhandled_events = true};
+    esp_timer_create_args_t retry_args = {.callback = MusicRetryTimerCallback,
+                                          .arg = this,
+                                          .dispatch_method = ESP_TIMER_TASK,
+                                          .name = "music_retry",
+                                          .skip_unhandled_events = true};
     esp_timer_create(&retry_args, &music_retry_timer_);
 }
 
@@ -267,10 +283,9 @@ void Application::Initialize() {
     esp_log_level_set("HttpClient", ESP_LOG_WARN);
     esp_log_level_set("EspTcp", ESP_LOG_WARN);
     // GMF 内部逐任务/逐缓冲区日志只在排障时打开
-    for (const char* tag : {"ESP_GMF_TASK", "ESP_GMF_HTTP", "ESP_GMF_BLOCK",
-                            "ESP_GMF_PORT", "ESP_GMF_ASMP_DEC", "ESP_GMF_EVENT",
-                            "ESP_GMF_POOL", "NEW_DATA_BUS", "AUD_SDEC_REG",
-                            "ESP_ES_PARSER", "ESP_GMF_OBJ"}) {
+    for (const char* tag : {"ESP_GMF_TASK", "ESP_GMF_HTTP", "ESP_GMF_BLOCK", "ESP_GMF_PORT",
+                            "ESP_GMF_ASMP_DEC", "ESP_GMF_EVENT", "ESP_GMF_POOL", "NEW_DATA_BUS",
+                            "AUD_SDEC_REG", "ESP_ES_PARSER", "ESP_GMF_OBJ"}) {
         esp_log_level_set(tag, ESP_LOG_WARN);
     }
 
@@ -451,10 +466,10 @@ void Application::Run() {
 
             // Idle screen stays visible while radio/music plays (device is notifying).
             auto state = GetDeviceState();
-            bool idle_screen = state == kDeviceStateIdle ||
-                               (state == kDeviceStateNotifying &&
-                                (radio_playing_ || music_active_)) ||
-                               EbookPlayer::GetInstance().IsPlaying();
+            bool idle_screen =
+                state == kDeviceStateIdle ||
+                (state == kDeviceStateNotifying && (radio_playing_ || music_active_)) ||
+                EbookPlayer::GetInstance().IsPlaying();
             if (idle_screen) {
                 time_t now = time(nullptr);
                 struct tm* tm_now = localtime(&now);
@@ -462,8 +477,8 @@ void Application::Run() {
                     Display::IdleScreenInfo idle;
                     snprintf(idle.greeting, sizeof(idle.greeting), "%s",
                              IdleGreeting(tm_now->tm_hour));
-                    snprintf(idle.time, sizeof(idle.time), "%02d:%02d",
-                             tm_now->tm_hour, tm_now->tm_min);
+                    snprintf(idle.time, sizeof(idle.time), "%02d:%02d", tm_now->tm_hour,
+                             tm_now->tm_min);
                     IdleDateFormat(tm_now, idle.date, sizeof(idle.date));
 
                     auto w = weather::GetLastWeather();
@@ -482,12 +497,12 @@ void Application::Run() {
                         snprintf(idle.description, sizeof(idle.description), "%s",
                                  weather::Describe(w.weather_code).c_str());
                         if (w.has_daily) {
-                            snprintf(idle.detail, sizeof(idle.detail), high_low_fmt,
-                                     w.temp_max, w.temp_min);
+                            snprintf(idle.detail, sizeof(idle.detail), high_low_fmt, w.temp_max,
+                                     w.temp_min);
                         }
                         if (w.has_details) {
-                            snprintf(idle.detail2, sizeof(idle.detail2), details_fmt,
-                                     w.humidity, w.wind_speed);
+                            snprintf(idle.detail2, sizeof(idle.detail2), details_fmt, w.humidity,
+                                     w.wind_speed);
                         }
                         snprintf(idle.hint, sizeof(idle.hint), "%s",
                                  IdleWeatherHint(w.weather_code, w.temperature, true));
@@ -498,8 +513,7 @@ void Application::Run() {
 #else
                         snprintf(idle.description, sizeof(idle.description), "Getting weather…");
 #endif
-                        snprintf(idle.hint, sizeof(idle.hint), "%s",
-                                 IdleWeatherHint(0, 0, false));
+                        snprintf(idle.hint, sizeof(idle.hint), "%s", IdleWeatherHint(0, 0, false));
                     }
                     const std::string city = weather::GetCity();
                     if (!city.empty()) {
@@ -570,8 +584,8 @@ void Application::HandleNetworkConnectedEvent() {
     static bool sntp_started = false;
     if (!sntp_started) {
         sntp_started = true;
-        esp_sntp_config_t sntp_config = ESP_NETIF_SNTP_DEFAULT_CONFIG_MULTIPLE(2,
-                                                                               ESP_SNTP_SERVER_LIST("pool.ntp.org", "time.cloudflare.com"));
+        esp_sntp_config_t sntp_config = ESP_NETIF_SNTP_DEFAULT_CONFIG_MULTIPLE(
+            2, ESP_SNTP_SERVER_LIST("pool.ntp.org", "time.cloudflare.com"));
         sntp_config.sync_cb = [](struct timeval*) {
             time_t now = time(nullptr);
             struct tm tm_now = {};
@@ -596,6 +610,8 @@ void Application::HandleNetworkConnectedEvent() {
     static bool finance_mcp_started = false;
     if (!finance_mcp_started && finance_mcp_manager_) {
         finance_mcp_started = true;
+        // 金融 MCP 走 HTTPS，必须等 tcpip 就绪且拿到 IP；刷新由 McpManager 的常驻
+        // worker（PSRAM 栈）执行，这里只入队。
         finance_mcp_manager_->StartRefresh();
     }
 
@@ -1064,6 +1080,12 @@ void Application::InitializeProtocol() {
         }
     });
 
+    // 网关连上后会立刻拉一次工具目录并缓存到本次连接；代理工具必须先注册好，
+    // 否则这轮连接里 AI 看不到金融工具。最多等 12s，超时就先连语音。
+    if (finance_mcp_manager_ != nullptr) {
+        finance_mcp_manager_->WaitForRefresh(12000);
+    }
+
     protocol_->Start();
 }
 
@@ -1521,16 +1543,16 @@ void Application::InterruptSpeakingForPlayback() {
         return;
     }
     AbortSpeaking(kAbortReasonNone);
-    audio_service_.ResetDecoder();          // 立刻丢掉本地排队的 TTS 音频
+    audio_service_.ResetDecoder();  // 立刻丢掉本地排队的 TTS 音频
     while (audio_service_.PopPacketFromSendQueue()) {
     }
-    SetDeviceState(kDeviceStateIdle);       // Speaking/Listening/Connecting -> Idle 均合法
+    SetDeviceState(kDeviceStateIdle);  // Speaking/Listening/Connecting -> Idle 均合法
 }
 
 bool Application::StartNotification(std::string audio_url, std::vector<NotifySubtitle> subtitles,
-                                   const std::string& username, const std::string& password,
-                                   const std::string& title, uint64_t start_byte_pos,
-                                   uint32_t start_pos_ms, uint32_t start_duration_ms) {
+                                    const std::string& username, const std::string& password,
+                                    const std::string& title, uint64_t start_byte_pos,
+                                    uint32_t start_pos_ms, uint32_t start_duration_ms) {
     (void)title;  // track name is shown in the top bar via GetPlaybackTitle()
     // 音乐与电台共用输出设备：先停电台，避免两路 PCM 混在一起
     if (radio_playing_) {
@@ -1628,7 +1650,8 @@ bool Application::StartMusic(const MusicSource& source) {
         uint32_t seq = BeginSourceSwitch();
         auto copy = source;
         StopRadio([this, copy, seq]() {
-            if (IsCurrentSourceSwitch(seq)) StartMusic(copy);
+            if (IsCurrentSourceSwitch(seq))
+                StartMusic(copy);
         });
         return true;
     }
@@ -1859,13 +1882,13 @@ bool Application::CapturePlaybackSnapshot() {
     s.cursor = static_cast<int>(music_cursor_);
     s.position_ms = position_ms;
     s.duration_ms = duration;
-    s.byte_pos = byte_pos;      // 暂停/中断瞬间的真实 IO 位置
+    s.byte_pos = byte_pos;  // 暂停/中断瞬间的真实 IO 位置
     s.file_size = file_size;
     s.mode = static_cast<uint8_t>(music_mode_);
     s.restart_from_start = false;
     s.valid = true;
-    ESP_LOGD(TAG, "Capture snapshot: pos=%u dur=%u byte=%llu size=%llu",
-             s.position_ms, s.duration_ms, static_cast<unsigned long long>(s.byte_pos),
+    ESP_LOGD(TAG, "Capture snapshot: pos=%u dur=%u byte=%llu size=%llu", s.position_ms,
+             s.duration_ms, static_cast<unsigned long long>(s.byte_pos),
              static_cast<unsigned long long>(s.file_size));
     return true;
 }
@@ -1877,10 +1900,12 @@ void Application::UpdateSnapshotPositionLocked(uint32_t time_ms) {
         target = s.duration_ms;
     }
     if (s.duration_ms > 0 && s.file_size > 0) {
-        s.byte_pos = static_cast<uint64_t>(static_cast<double>(target) / s.duration_ms * s.file_size);
+        s.byte_pos =
+            static_cast<uint64_t>(static_cast<double>(target) / s.duration_ms * s.file_size);
     } else if (s.position_ms > 0 && s.byte_pos > 0) {
         // 时长未知时用已保存的真实 byte_pos 按比例推算
-        s.byte_pos = static_cast<uint64_t>(static_cast<double>(target) / s.position_ms * s.byte_pos);
+        s.byte_pos =
+            static_cast<uint64_t>(static_cast<double>(target) / s.position_ms * s.byte_pos);
     }
     s.position_ms = target;
     music_position_ms_ = static_cast<int>(target);
@@ -2006,10 +2031,12 @@ bool Application::PlayEbook(const std::string& url, const std::string& username,
     InterruptSpeakingForPlayback();
     uint32_t seq = BeginSourceSwitch();
     // 输出只有一个：先停掉音乐/电台，避免两路 PCM 争抢 codec
-    if (GetMusicStatus().active) StopMusicPlayback();
+    if (GetMusicStatus().active)
+        StopMusicPlayback();
     if (radio_playing_ || radio_switching_) {
         StopRadio([this, url, username, password, seq]() {
-            if (IsCurrentSourceSwitch(seq)) StartEbookNow(url, username, password);
+            if (IsCurrentSourceSwitch(seq))
+                StartEbookNow(url, username, password);
         });
         return true;
     }
@@ -2042,17 +2069,20 @@ void Application::TestEbookTts(const std::string& text, const std::string& voice
 std::string Application::GetPlaybackTitle() const {
     if (EbookPlayer::GetInstance().IsPlaying()) {
         auto st = EbookPlayer::GetInstance().GetStatus();
-        if (!st.book_name.empty()) return st.book_name;
+        if (!st.book_name.empty())
+            return st.book_name;
     }
     if (radio_playing_ && radio_source_ != nullptr) {
         auto station = radio_source_->GetStationManager().FindByUrl(radio_source_->GetCurrentUrl());
-        if (station.has_value()) return station->name;
+        if (station.has_value())
+            return station->name;
     }
     if (music_active_) {
         std::lock_guard<std::mutex> lock(music_mutex_);
         if (music_cursor_ < music_order_.size()) {
             size_t index = music_order_[music_cursor_];
-            if (index < music_playlist_.size()) return music_playlist_[index].title;
+            if (index < music_playlist_.size())
+                return music_playlist_[index].title;
         }
     }
     return "";
@@ -2097,10 +2127,12 @@ void Application::SetBacklightForPlayback(bool playing) {
 }
 
 void Application::StartRadio(const std::string& url, bool wait_for_tts) {
-    if (url.empty()) return;
+    if (url.empty())
+        return;
     StopEbook();
     // 与音乐互斥：先停掉音乐会话，避免两路 PCM 争抢 codec
-    if (GetMusicStatus().active) StopMusicPlayback();
+    if (GetMusicStatus().active)
+        StopMusicPlayback();
 
     if (radio_playing_ || radio_switching_) {
         // 切台必须等旧 GMF 任务真正停完再起新的，否则两代 HLS IO 会抢
@@ -2108,7 +2140,8 @@ void Application::StartRadio(const std::string& url, bool wait_for_tts) {
         // 完成后回主任务继续起流，避免卡住主事件循环。
         uint32_t seq = BeginSourceSwitch();
         StopRadio([this, url, wait_for_tts, seq]() {
-            if (IsCurrentSourceSwitch(seq)) StartRadioAfterStop(url, wait_for_tts);
+            if (IsCurrentSourceSwitch(seq))
+                StartRadioAfterStop(url, wait_for_tts);
         });
         return;
     }
@@ -2194,12 +2227,14 @@ void Application::StopRadio(std::function<void()> on_stopped) {
                 Schedule([cb = on_stopped]() { cb(); });
             }
         });
-        if (xTaskCreate([](void* arg) {
-                auto* h = static_cast<std::function<void()>*>(arg);
-                (*h)();
-                delete h;
-                vTaskDelete(nullptr);
-            }, "radio_stop", 4096, handler, 2, nullptr) != pdPASS) {
+        if (xTaskCreate(
+                [](void* arg) {
+                    auto* h = static_cast<std::function<void()>*>(arg);
+                    (*h)();
+                    delete h;
+                    vTaskDelete(nullptr);
+                },
+                "radio_stop", 4096, handler, 2, nullptr) != pdPASS) {
             (*handler)();
             delete handler;
         }
@@ -2299,9 +2334,10 @@ bool Application::TryResumeFromPlaybackError() {
     audio_service_.ResetDecoder();
     music_resume_retries_++;
     int backoff = 1 << (music_resume_retries_ - 1);  // 1,2,4,8,16 s
-    if (backoff > 16) backoff = 16;
-    ESP_LOGW(TAG, "Playback interrupted, retry in %ds (attempt %d/%d)",
-             backoff, music_resume_retries_, kMaxMusicResumeRetries);
+    if (backoff > 16)
+        backoff = 16;
+    ESP_LOGW(TAG, "Playback interrupted, retry in %ds (attempt %d/%d)", backoff,
+             music_resume_retries_, kMaxMusicResumeRetries);
     if (music_retry_timer_ != nullptr) {
         esp_timer_start_once(music_retry_timer_, backoff * 1000 * 1000);
     }
@@ -2331,7 +2367,8 @@ void Application::HandleMusicRetryTimeout() {
             if (music_resume_retries_ < kMaxMusicResumeRetries) {
                 music_resume_retries_++;
                 int backoff = 1 << (music_resume_retries_ - 1);
-                if (backoff > 16) backoff = 16;
+                if (backoff > 16)
+                    backoff = 16;
                 if (music_retry_timer_ != nullptr) {
                     esp_timer_start_once(music_retry_timer_, backoff * 1000 * 1000);
                 }
@@ -2358,7 +2395,7 @@ void Application::HandleRadioGiveUp() {
 Application::MusicPlayMode Application::LoadPersistedMusicMode() {
     Settings settings("music", false);
     return settings.GetInt("play_mode", 0) == 1 ? MusicPlayMode::kShuffle
-                                               : MusicPlayMode::kSequential;
+                                                : MusicPlayMode::kSequential;
 }
 
 int Application::LoadSelectedSource() {
@@ -2597,8 +2634,8 @@ bool Application::UpgradeFirmware(const std::string& url, const std::string& ver
         // Upgrade failed, restart audio service and continue running
         ESP_LOGE(TAG,
                  "Firmware upgrade failed, restarting audio service and continuing operation...");
-        audio_service_.Start();                              // Restart audio service
-        SetLowPowerIfIdle();                                  // Restore power save level
+        audio_service_.Start();  // Restart audio service
+        SetLowPowerIfIdle();     // Restore power save level
         Alert(Lang::Strings::ERROR, Lang::Strings::UPGRADE_FAILED, "cancel",
               Lang::Sounds::OGG_EXCLAMATION);
         vTaskDelay(pdMS_TO_TICKS(3000));
@@ -2692,17 +2729,11 @@ void Application::SendTtsFinished() {
     });
 }
 
-bool Application::IsNotifyPlayerBusy() const {
-    return notify_player_.IsBusy();
-}
+bool Application::IsNotifyPlayerBusy() const { return notify_player_.IsBusy(); }
 
-PlaybackScheduler& Application::GetPlaybackScheduler() {
-    return *playback_scheduler_;
-}
+PlaybackScheduler& Application::GetPlaybackScheduler() { return *playback_scheduler_; }
 
-const PlaybackScheduler& Application::GetPlaybackScheduler() const {
-    return *playback_scheduler_;
-}
+const PlaybackScheduler& Application::GetPlaybackScheduler() const { return *playback_scheduler_; }
 
 void Application::SetAecMode(AecMode mode) {
     aec_mode_ = mode;
